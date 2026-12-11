@@ -58,6 +58,7 @@ MENU_POLL = 0.05               # seconds between looks for the open pause menu (
 RESTORE_EVERY = 2.0            # seconds between looks for progress the server has but the loaded save lacks
 TAPE_SCAN_SECONDS = 0.5        # how often to look for a picked-up tape the level placed again
 TAPE_EVENT_MAX = 20.0          # a defused tape sequence that is still there after this long: set the tape's flag anyway
+DEATH_QUIET = 30.0             # DeathLink: after a death is sent or taken, the knockout / lost fight it causes is not sent
 ITEM_SETTLE_SECONDS = 3.0      # after connecting, wait for the item list before calling an area locked
 BOUNCE_DELAY = 1.0             # seconds in a locked area before the player is sent back (ignores a stray reading)
 BOUNCE_COOLDOWN = 15.0         # after sending the player back, leave the game alone this long while it loads
@@ -627,6 +628,11 @@ class JSRFContext(CommonContext):
         self.tapes_told: Set[str] = set()     # areas whose closed challenges were already explained
         self.tape_pending: Dict[int, Tuple[int, float]] = {}   # defused tape sequence -> (tape number, when it was defused)
         self.rival_now = None                 # the rival gang fight running now (data.RivalBattle), for the log
+        self.rival_lost: Optional[str] = None  # a rival gang whose fight just ended without a win (DeathLink sends it)
+        self.death_link = False               # from slot data: Death Link is on
+        self.death_pending: Optional[dict] = None   # a death from another player, waiting for the player to be in an area
+        self.death_quiet_until = 0.0          # no death sent before this (the knockout of a death just taken or sent)
+        self.knocked_out = False              # the live player is down (+0xC44), already looked at
         self.tape_hold: Set[str] = set()      # areas whose challenge marks are held for this visit (a pickup the client missed)
         self.tape_hidden_told: Set[str] = set()  # areas whose tape flag the client keeps off (said once in the log file)
         self.tape_scan_at = 0.0               # next look for a tape lying in the level
@@ -645,6 +651,9 @@ class JSRFContext(CommonContext):
         self.held_notice: Set[str] = set()    # areas we already told the player about
         self.stage: Optional[int] = None      # last stage code the watcher looked at
         self.stage_told: Set[int] = set()     # unmapped stage codes already reported
+        self.unmapped_seen: Optional[int] = None   # an unmapped code read once (reported when read twice in a row)
+        self.layout_told: Optional[str] = None     # the JSRF Unleashed folder whose layout was written to the log
+        self.files_stage: Optional[int] = None     # the stage at the last check of the client's game files
         self.connected_at = time.monotonic()
         self.bounce_enabled = True            # send the player out of locked areas (needs write access to the game)
         self.bounce_told = False              # said once that a bounce could not be done
@@ -884,10 +893,20 @@ class JSRFContext(CommonContext):
             logger.info("Corn's text box could not be changed (%s). Everything else still works." % problem)
 
     def game_folder(self) -> Optional[str]:
-        """The game folder (the one that holds engine and save): /corn folder, else from the running game."""
+        """The JSRF Unleashed folder (the one that holds engine): /corn folder, else from the running game; when Windows
+        would not say where the engine runs from, its data folder %LOCALAPPDATA%\\JSRF Unleashed (not portable), whose
+        settings and log name the game and the cache (talk.engine_layout)."""
         reader = self.game_reader
-        return (self.corn_root or getattr(reader, "game_dir", None)
+        root = (self.corn_root or getattr(reader, "game_dir", None)
                 or jsrf_talk.game_root(getattr(reader, "exe_path", None)))
+        if not root and reader is not None:
+            local = jsrf_talk.local_data_folder()
+            if local and os.path.isdir(local):
+                root = local
+        if root and root != self.layout_told:
+            self.layout_told = root
+            detail.info("JSRF Unleashed: %s (%s)." % (root, jsrf_talk.describe_layout(root)))
+        return root
 
     def corn_files(self) -> Optional[jsrf_talk.TalkPatch]:
         """The talk-file helper for the game folder, or None (reported once) when it cannot be used."""
@@ -1090,6 +1109,20 @@ class JSRFContext(CommonContext):
             logger.info("The area missions could not be prepared for Mystery Tapes (%s): a tape whose item you already have "
                         "stays hidden in its level." % (self.tape_missions.error or "none found"))
         return done
+
+    def verify_files(self) -> List[str]:
+        """At every stage change: the client's files in the engine's cache (Mystery Tape missions, Corn's Garage files)
+        are still what it wrote, and are written again where not. The game deletes a cache copy and reads the disc file
+        again when it finds a leftover "~" marker beside it (its loader, 0x25DD0); the client only wrote them when it found
+        the game, so such a file stayed the game's own until the client restarted. Returns the names written again."""
+        redone: List[str] = []
+        for patch in (self.tape_missions, self.garage_patch):
+            if patch is not None and getattr(patch, "applied", False):
+                redone += patch.verify()
+        if redone:
+            detail.info("Wrote again %d of the client's game files the game had replaced: %s."
+                        % (len(redone), ", ".join(sorted(redone))))
+        return redone
 
     def tapes_restore(self):
         """Put the game's own area missions back (when the client closes)."""
@@ -1333,15 +1366,16 @@ class JSRFContext(CommonContext):
         back from own_done, so the list stays the player's own."""
         if self.own_done is None or self.save_status != "ok" or self.on_title_screen():
             return set()
-        new = (set(found) & jsrf_game.RESTORABLE) - self.own_done
+        new = (set(found) & jsrf_game.OWN_RECORDED) - self.own_done
         self.own_done |= new
         return new
 
     def restore_progress(self, found: Set[int], now: float) -> int:
         """Put back what the player did in this seed's game but the loaded save lacks (user, 2026-11-21: a game over or a
         lost rival fight sends the player to the main menu, and the save, or a New Game, no longer has the progress since
-        the last save). The record is own_done (what the game showed done, kept on the server) within the server's
-        checked locations; a check only !collect or !release marked is never put back (user, 17:26). Souls, Street
+        the last save). The record is own_done (what the game showed done, kept on the server), whether the server has
+        the check yet or not (a check held for a locked area survives too: DeathLink, user 2026-12-10, wants a game over
+        or a New Game to lose nothing); a check only !collect or !release marked is never put back (user, 17:26). Souls, Street
         Challenges (cleared mark + soul), rival wins, Jet ranks and tags (user, 09:34; the loaded area's once the player
         has left it) are written back; Mystery Tapes come back through sync_tapes. Looks every RESTORE_EVERY
         seconds, only with this seed's save in the free-skate chapter (chapter 9) and outside Corn's talks. Returns the
@@ -1353,8 +1387,7 @@ class JSRFContext(CommonContext):
             return 0
         if now - self.connected_at < ITEM_SETTLE_SECONDS or self.own_done is None:
             return 0
-        checked = set(getattr(self, "checked_locations", set()) or set())
-        missing = (checked & jsrf_game.RESTORABLE & self.own_done) - found
+        missing = (jsrf_game.RESTORABLE & self.own_done) - found
         if not missing:
             return 0
         state = self.state()
@@ -1466,6 +1499,9 @@ class JSRFContext(CommonContext):
             return
         area = area_of_stage(code)
         if area is None:
+            if code != self.unmapped_seen:               # a value read once while a stage loads may be a passing one:
+                self.unmapped_seen = code                # speak only when the next poll reads it again
+                return
             self.stage = code
             if code not in self.stage_told:
                 self.stage_told.add(code)
@@ -1768,7 +1804,8 @@ class JSRFContext(CommonContext):
         if bits is None:
             return False
         here = STAGE_AREAS.get(code) if code is not None else None
-        checked = set(getattr(self, "checked_locations", None) or ()) | set(self.sent_locations)
+        checked = (set(getattr(self, "checked_locations", None) or ()) | set(self.sent_locations)
+                   | (self.own_done or set()))             # own_done: a pickup held for a locked area survives a game over
         change: Dict[int, bool] = {}
         picked = {n for n, flag in jsrf_game.TAPE_PICKED.items() if bits >> flag & 1}
         for n, loc in jsrf_game.TAPE_LOCATIONS.items():
@@ -1821,10 +1858,17 @@ class JSRFContext(CommonContext):
                 if tape_on:
                     change[n] = False
                 if any(opened):
-                    # Opened without the item: a pickup of an old-numbered tape the client did not see (it was closed).
-                    # Shut them, and since a challenge that has started stays for the visit, hold their "cleared" marks
-                    # until the player leaves the area.
+                    # Opened without the item: a pickup of a game-numbered tape the client did not see (it was closed,
+                    # its server connection was down, or the game's own missions were in use). Shut them, and since a
+                    # challenge that has started stays for the visit, hold their "cleared" marks until the player leaves
+                    # the area. The tape flag and all five opens together are the pickup's own mark (its destructor sets
+                    # exactly those), so the pickup is recorded: the tape check goes out (tester report 2026-12-10: a
+                    # Hikage Street pickup sent no check).
                     change.update({f: False for f, on in zip(opens, opened) if on})
+                    if tape_on and all(opened) and n not in picked:
+                        change[jsrf_game.TAPE_PICKED[n]] = True
+                        picked.add(n)
+                        detail.info("Picked up the %s Mystery Tape while the client was not looking: recorded now." % area)
                     if here == area:
                         self.tape_hold.add(area)
                     if area not in self.tapes_told:
@@ -1879,12 +1923,71 @@ class JSRFContext(CommonContext):
                 said.append("You beat the %s (\"%s\")." % (r.gang, rival_location_name(r)))
             else:
                 said.append("The %s fight ended without a win (Global flag %d is clear)." % (r.gang, r.flag))
+            if not won:
+                self.rival_lost = r.gang               # DeathLink: a lost rival battle is a death (user, 2026-12-10)
         if fight is not None:
             said.append("The %s fight started (mission 9:%d)." % (fight.gang, fight.mission))
         self.rival_now = fight
         for line in said:
             detail.info(line)
         return " ".join(said) or None
+
+    def on_deathlink(self, data: dict) -> None:
+        """A death from another player (Archipelago's DeathLink bounce). It is taken in death_step: at once while the
+        player skates in an area, else when they next do. Dropped when the player is down already or just went down."""
+        super().on_deathlink(data)
+        if not self.death_link:
+            return
+        if self.knocked_out or time.monotonic() < self.death_quiet_until:
+            detail.info("DeathLink from %s while you were down already: not taken." % data.get("source"))
+            return
+        self.death_pending = dict(data)
+
+    def death_place(self, code: Optional[int]) -> str:
+        if code in TOWER_STAGES:
+            return TOWER if code == TOWER_STAGE else FINALE_STAGES[code]
+        return area_of_stage(code) or OTHER_STAGES.get(code) or "the city"
+
+    async def death_step(self, code: Optional[int], now: float):
+        """DeathLink, once per poll (user design 2026-12-10). Out: the live player going down (+0xC44, health run out),
+        or a rival battle that ended without a win, sends a death, once (DEATH_QUIET). In: a death from another player
+        knocks the player out the game's own way (game over, main menu) as soon as they skate in an area, the Garage
+        and menus excepted; what the save then lacks comes back through restore_progress."""
+        if not self.death_link:
+            return
+        if "DeathLink" not in getattr(self, "tags", set()):
+            await self.update_death_link(True)
+        state = self.state()
+        p = state.player()
+        down = bool(p and p["down"])
+        name = (getattr(self, "player_names", None) or {}).get(self.slot) or "A JSRF player"
+        if down and not self.knocked_out:
+            self.knocked_out = True
+            if now >= self.death_quiet_until and not self.on_title_screen():
+                self.death_quiet_until = now + DEATH_QUIET
+                await self.send_death("%s went down in %s." % (name, self.death_place(code)))
+        elif p is not None and not down:
+            self.knocked_out = False
+        if self.rival_lost:
+            gang, self.rival_lost = self.rival_lost, None
+            if now >= self.death_quiet_until:
+                self.death_quiet_until = now + DEATH_QUIET
+                await self.send_death("%s lost the rival battle against the %s." % (name, gang))
+        data = self.death_pending
+        if data is None:
+            return
+        if self.knocked_out:
+            self.death_pending = None                      # down already: that death is this one
+            return
+        in_area = code in STAGE_AREAS or code in OTHER_STAGES or code in TOWER_STAGES
+        if (not in_area or p is None or self.save_status != "ok" or self.corn_phase or self.on_title_screen()
+                or not getattr(self.game_reader, "can_write", False) or self.settle_left(now) > 0):
+            return                                         # the Garage, a menu, loading: wait for the next area
+        if state.knock_out():
+            self.death_pending = None
+            self.knocked_out = True
+            self.death_quiet_until = now + DEATH_QUIET     # the knockout it causes is not sent back out
+            logger.info("DeathLink: %s took you down with them." % (data.get("source") or "someone"))
 
     def sync_roster(self, code: Optional[int]) -> bool:
         """Find the game's own character unlocks and keep the roster as roster_wanted says. True when a write was made."""
@@ -1958,6 +2061,12 @@ class JSRFContext(CommonContext):
             self.jets_needed = int(slot_data.get("jets_needed") or 0) if self.goal == "jet_ranks" else 0
             self.counts_at = -GOAL_POLL
             self.check_release(slot_data.get("release"))
+            self.death_link = bool(slot_data.get("death_link"))
+            self.knocked_out = False
+            if self.death_link:
+                logger.info("Death Link is on: when you go down (health out or a lost rival battle) everyone with Death "
+                            "Link does, and a death from them knocks you out. The client puts your progress back after "
+                            "the game over.")
             detail.info(self.goal_text())
             self.include_tags = bool(slot_data.get("include_tags"))
             self.manage_roster = "character_unlocks" in slot_data       # seeds made before characters were items: hands off
@@ -1981,6 +2090,8 @@ class JSRFContext(CommonContext):
             self.corn_told.clear()
             if self.game_reader is not None:
                 self.corn_show_idle()                        # the start area is known now, so Corn can name it
+                if self.manage_tapes and not (self.tape_missions is not None and self.tape_missions.applied):
+                    self.tapes_setup()                       # a seed with tape items after the game was found
         elif cmd == "ReceivedItems":
             names = [self._item_name(i.item) for i in self.items_received[args["index"]:]]
             if names:
@@ -2111,6 +2222,9 @@ async def watch_step(ctx: JSRFContext):
     if not _connect_game(ctx):
         return
     code = ctx.state().current_stage()
+    if code is not None and code != ctx.files_stage:          # each new stage: are our game files still in place?
+        ctx.files_stage = code
+        ctx.verify_files()
     ctx.note_stage(code, time.monotonic())
     # Fresh-save handling: with a save loaded, do nothing (no checks, no changes to the game) unless it may be used
     # with this seed. With no save loaded (title screen) the rest runs as before; it has nothing to send.
@@ -2158,12 +2272,13 @@ async def watch_step(ctx: JSRFContext):
     if area:
         result = await asyncio.get_running_loop().run_in_executor(None, ctx.bounce_for, area)
         ctx.after_bounce(area, result, time.monotonic())
+    ctx.note_rival_fight()                                # (also on the title screen: a lost fight ends there)
+    await ctx.death_step(code, time.monotonic())
     found = ctx.state().collected_locations(ctx.challenge_on_clear, ctx.include_tags)
     if found is None:                                     # title screen / no game state yet
         return
     ctx.sync_roster(code)
     ctx.sync_tapes(code)
-    ctx.note_rival_fight()
     ctx.sync_test_runs(code)
     if ctx.own_done is None and not ctx.own_asked:
         ctx.own_asked = True

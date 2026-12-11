@@ -12,6 +12,7 @@ What was found (user's JSRF Unleashed install, see the project notes):
 The original file in Media is never touched. It is the source for every rewrite and for put-back.
 """
 import os
+import re
 from typing import List, Optional, Sequence, Tuple
 
 END = b"$r$e$r"
@@ -292,9 +293,123 @@ def _folders(root: str, depth: int = 3, skip_cache: bool = False):
         level = nxt
 
 
+# Where JSRF Unleashed keeps things (its README, "Where things are kept"; tester report 2026-12-10): with portable.txt
+# beside "JSRF Unleashed.exe", its settings, cache (save\Cache) and last-run.log are in that folder; without it they are
+# in %LOCALAPPDATA%\JSRF Unleashed. The game itself (default.xbe, Media) is wherever the player pointed it: the settings
+# file's game_dir= line (relative to the JSRF Unleashed folder, or a full path). The engine's own log names both: the
+# Xbox Z: drive (the cache) is "open \Device\Harddisk0\Partition5\ -> <cache>", and every disc file is
+# "open D:\Media\... -> <game>\Media\...". Before this the client only looked inside the JSRF Unleashed folder, so with
+# the cache in %LOCALAPPDATA% (or the game elsewhere) its files (Corn's talk, the Garage, the Mystery Tape missions) went
+# where the engine never reads them.
+LOCAL_DATA_NAME = "JSRF Unleashed"
+LOG_HEAD = 512 * 1024                  # the paths are in the first few hundred lines of last-run.log
+_Z_LINE = re.compile(r"open \\Device\\Harddisk0\\Partition5\\ -> (.+?) \(handle", re.I)     # the folder, not Partition5.img
+_D_LINE = re.compile(r"open D:\\(Media\\[^\r\n]+?) -> ([^\r\n]+?) \(handle", re.I)
+
+
+def local_data_folder() -> Optional[str]:
+    """%LOCALAPPDATA%\\JSRF Unleashed (the engine's data folder when it is not portable), or None."""
+    base = os.environ.get("LOCALAPPDATA")
+    return os.path.join(base, LOCAL_DATA_NAME) if base else None
+
+
+def _data_folders(root: str) -> List[str]:
+    """The folders that can hold the engine's settings, cache and log, the likeliest first."""
+    if os.path.isfile(os.path.join(root, "portable.txt")):
+        return [root]
+    local = local_data_folder()
+    return ([local] if local and os.path.isdir(local) else []) + [root]
+
+
+def _from_log(folder: str) -> Tuple[Optional[str], Optional[str]]:
+    """(game folder, cache folder) as the engine's last-run.log in `folder` names them."""
+    try:
+        with open(os.path.join(folder, "last-run.log"), "rb") as f:
+            text = f.read(LOG_HEAD).decode("utf-8", "replace")
+    except OSError:
+        return None, None
+    game = cache = None
+    m = _Z_LINE.search(text)
+    if m:
+        cache = m.group(1).strip().rstrip("\\/")
+    m = _D_LINE.search(text)
+    if m:
+        target = m.group(2).strip()
+        rel = m.group(1).replace("\\", "/").lower()
+        at = target.replace("\\", "/").lower().rfind("/" + rel)
+        if at > 0:
+            game = target[:at]
+    return game, cache
+
+
+def _from_settings(folder: str, root: str) -> Optional[str]:
+    """The game folder from the engine's settings file in `folder` (game_dir=, full or relative)."""
+    try:
+        with open(os.path.join(folder, "settings"), encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        key, _, value = line.partition("=")
+        if key.strip().lower() == "game_dir" and value.strip():
+            value = value.strip().strip('"')
+            for base in ([] if os.path.isabs(value) else [root, folder]) + [""]:
+                path = os.path.join(base, value) if base else value
+                if os.path.isdir(os.path.join(path, "Media")):
+                    return path
+    return None
+
+
+def _save_cache(folder: str) -> Optional[str]:
+    """<folder>\\save\\Cache when it is there (any letter case); in %LOCALAPPDATA%\\JSRF Unleashed also when it is not
+    made yet (the engine makes it on its first start)."""
+    save = os.path.join(folder, "save")
+    try:
+        names = os.listdir(save)
+    except OSError:
+        return None
+    for name in names:
+        if name.lower() == "cache" and os.path.isdir(os.path.join(save, name)):
+            return os.path.join(save, name)
+    local = local_data_folder()
+    if local and os.path.normcase(os.path.abspath(folder)) == os.path.normcase(os.path.abspath(local)):
+        return os.path.join(save, "Cache")
+    return None
+
+
+def engine_layout(root: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
+    """(game folder with Media, the engine's cache folder = its Z: drive), as JSRF Unleashed set them up for the
+    install in `root`; None for each that cannot be told (then the old search inside `root` is used)."""
+    game = cache = None
+    if not root:
+        return game, cache
+    for folder in _data_folders(root):
+        log_game, log_cache = _from_log(folder)
+        if game is None and log_game and os.path.isdir(os.path.join(log_game, "Media")):
+            game = log_game
+        if cache is None and log_cache and os.path.isdir(os.path.dirname(log_cache) or log_cache):
+            cache = log_cache
+        if game is None:
+            game = _from_settings(folder, root)
+        if cache is None:
+            cache = _save_cache(folder)
+        if game and cache:
+            break
+    return game, cache
+
+
+def describe_layout(root: Optional[str]) -> str:
+    """One line for the log file: where the client reads the game's files and writes its own."""
+    game, cache = engine_layout(root)
+    return "game files: %s; engine cache: %s" % (game or "searched under %s" % root, cache or "searched under %s" % root)
+
+
 def media_file(root: str, parts=TALK) -> Optional[str]:
-    """The untouched talk file (TE001.bin unless `parts` says otherwise) under the game folder. Cache folders are
-    skipped: their copy may be one of ours."""
+    """The untouched talk file (TE001.bin unless `parts` says otherwise) of the game: in the game folder the engine
+    uses, else searched under `root`. Cache folders are skipped: their copy may be one of ours."""
+    game, _ = engine_layout(root)
+    if game and os.path.isfile(os.path.join(game, *parts)):
+        return os.path.join(game, *parts)
     for folder in _folders(root, 3, skip_cache=True):
         path = os.path.join(folder, *parts)
         if os.path.isfile(path):
@@ -303,9 +418,12 @@ def media_file(root: str, parts=TALK) -> Optional[str]:
 
 
 def cache_file(root: str, parts=TALK) -> str:
-    """The engine's cache copy of TE001.bin (or of `parts`): the one that exists, else where one would go in the folder
-    named Cache that has a Media folder in it, else save\\Cache under the game folder (where JSRF Unleashed puts it on
-    Windows)."""
+    """The engine's cache copy of TE001.bin (or of `parts`): in the cache the engine uses (engine_layout), else the one
+    that exists under `root`, else where one would go in the folder named Cache that has a Media folder in it, else
+    save\\Cache under `root` (portable JSRF Unleashed)."""
+    _, cache = engine_layout(root)
+    if cache:
+        return os.path.join(cache, *parts)
     spare = None
     for folder in _folders(root, 3):
         if os.path.basename(folder).lower() != "cache":
@@ -316,6 +434,19 @@ def cache_file(root: str, parts=TALK) -> str:
         if spare is None and os.path.isdir(os.path.join(folder, "Media")):
             spare = path
     return spare or os.path.join(root, "save", "Cache", *parts)
+
+
+MARKER = "~"                           # the game's "cache copy being written" marker (0x1C4DF0)
+
+
+def drop_marker(path: str):
+    """Remove a leftover "<file>~" beside a cache copy the client just wrote. The game's loader (0x25DD0) takes a cache
+    copy only while no such marker exists; with one it deletes the copy and the marker and reads the disc file again, so a
+    marker left by a cache write the game never finished (closed mid-load) would throw the client's copy away."""
+    try:
+        os.remove(path + MARKER)
+    except OSError:
+        pass
 
 
 class TalkPatch:
@@ -359,11 +490,13 @@ class TalkPatch:
             if os.path.isfile(self.cache):
                 with open(self.cache, "rb") as f:
                     if f.read() == data:
+                        drop_marker(self.cache)
                         self.shown = list(pages)
                         return True
             with open(self.cache, "r+b" if os.path.isfile(self.cache) else "wb") as f:
                 f.write(data)
                 f.truncate(len(data))
+            drop_marker(self.cache)
         except (OSError, TalkError) as e:
             self.error = "could not write %s: %s" % (self.cache, e)
             return False
@@ -380,11 +513,13 @@ class TalkPatch:
             if os.path.isfile(self.cache):
                 with open(self.cache, "rb") as f:
                     if f.read() == data:
+                        drop_marker(self.cache)
                         self.shown = None
                         return True
             with open(self.cache, "r+b" if os.path.isfile(self.cache) else "wb") as f:
                 f.write(data)
                 f.truncate(len(data))
+            drop_marker(self.cache)
         except OSError as e:
             self.error = "could not write %s: %s" % (self.cache, e)
             return False
@@ -407,6 +542,7 @@ class TalkPatch:
             with open(self.cache, "r+b" if os.path.isfile(self.cache) else "wb") as f:
                 f.write(data)
                 f.truncate(len(data))
+            drop_marker(self.cache)
         except (OSError, TalkError) as e:
             self.error = "could not write the question: %s" % e
             return False

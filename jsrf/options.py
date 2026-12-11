@@ -2,7 +2,7 @@ import random
 from dataclasses import dataclass
 from typing import Dict
 
-from Options import Choice, DefaultOnToggle, OptionGroup, PerGameCommonOptions, Range, Toggle
+from Options import Choice, DeathLink, DefaultOnToggle, OptionGroup, PerGameCommonOptions, Range, Toggle
 
 # Docstrings are what players read: the hover tooltip in the Launcher's Options Creator, the comments in the YAML
 # template, and the options page on the website. Keep them player-facing, lines under ~76 characters (the tooltip does not
@@ -161,6 +161,17 @@ class IncludeRivalBattles(DefaultOnToggle):
     display_name = "Include Rival Gang Battles"
 
 
+class JSRFDeathLink(DeathLink):
+    """When you go down, everyone else with Death Link goes down too, and
+    the other way round. You go down when your health runs out or when you
+    lose a rival gang battle (Doom Riders, Love Shockers, Immortals).
+
+    A death from someone else knocks you out the game's own way: game over
+    and back to the main menu. Continue or start a New Game: the client
+    puts back everything you had done in this seed. A death that comes in
+    while you are in the Garage waits until you skate into an area."""
+
+
 class CharacterUnlocks(NamedChoice):
     """Which character unlocks are checks. Characters are always items.
 
@@ -228,6 +239,7 @@ class JSRFOptions(PerGameCommonOptions):
     include_rival_battles: IncludeRivalBattles
     include_jet_ranks: IncludeJetRanks
     character_unlocks: CharacterUnlocks
+    death_link: JSRFDeathLink
 
 
 # Panels in the Options Creator and sections on the website / YAML template (Archipelago's own "Game Options" with
@@ -238,4 +250,5 @@ OPTION_GROUPS = [
     OptionGroup("Starting Out", [StartingArea, StartingCharacter]),
     OptionGroup("Checks", [IncludeTags, IncludeMysteryTapes, IncludeStreetChallenges, IncludeRivalBattles,
                            IncludeJetRanks, CharacterUnlocks]),
+    OptionGroup("Multiworld", [JSRFDeathLink]),
 ]

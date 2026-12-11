@@ -23,6 +23,7 @@ What was found (static reading of default.xbe and the mission files; project not
     read from the player's own file and appended as the Garage's talk point 25.
 What this module adds to the Garage (Mission flags 140-144 are unused there; the game clears them on every visit):
   load list:  Corn's character always (2, 0x101)
+  crew list:  Corn's crew entry skipped (kind 2), so a Corn received as a character does not stand at the crew spot
   start:      op 0x64 [25]                                    Corn stands at talk point 25
   loads:      op 0x31 [QUESTION_TALK]   if M140=0 -> M140=1   his Yes / No question (TE005 in the cache)
               op 0x31 [STATUS_TALK]     if M141=0 -> M141=1   what the Tower still needs (TE006 in the cache)
@@ -55,6 +56,16 @@ F_TOWER_OPEN = 143                     # set by the client
 F_ASKED = 144                          # the question talk is over: the client reads the answer
 
 H_LOADS, H_TALKS = 0x34, 0xA4
+# The crew (user, 2026-12-10: with Corn received as a character he showed up at his crew spot with his normal line, not
+# as the Tower's Corn). Header +0x11C/+0x120: a table of crew lists ([entries offset, count] each); the Garage's start
+# record op 0x48 [.., 1] (handler 0x58930, loop at 0x58C97) walks list 1: 0x20-byte entries (character, kind, talk point,
+# _, _, talk number, _, _). An entry is used only when that character is in the crew (0x39D10) and is not the one played
+# (game variable 0xD); kind 0 makes its talk point (0x6CD00, the crew member's own talk 164-176), kind 1 places a skater,
+# any other kind is skipped. The Garage's list has Corn as entry 2: kind 0, talk point 2, talk 164. The client's copy gives
+# Corn's entries kind CREW_SKIP, so the only Corn in the Garage is the one at talk point 25 (his Tower talks).
+H_CREW = 0x11C
+CREW_SIZE = 0x20
+CREW_SKIP = 2
 H_START, H_TESTS, H_LOADING, H_EVENTS = 0x174, 0x17C, 0x184, 0x18C
 TALK_SIZE, PERSON_SIZE, RECORD_SIZE, LOAD_SIZE = 0x170, 72, 0x54, 0x20
 SECTOR = 512
@@ -152,6 +163,16 @@ def build_garage(garage: bytes, corn: bytes) -> bytes:
             break
     else:
         raise GarageError("mssn0900.bin does not load Corn's character")
+    lists, n_lists = _u32(garage, H_CREW), _u32(garage, H_CREW + 4)
+    if 0 < lists and n_lists <= 8 and lists + 8 * n_lists <= len(garage):
+        for k in range(n_lists):
+            at, n = struct.unpack_from("<2I", garage, lists + 8 * k)
+            if not 0 < at or n > 64 or at + n * CREW_SIZE > len(garage):
+                continue
+            for i in range(n):
+                member = at + i * CREW_SIZE
+                if struct.unpack_from("<2I", garage, member) == (CORN_ID, 0):
+                    struct.pack_into("<I", b.data, member + 4, CREW_SKIP)
     if _u32(garage, H_TALKS + 4) == 0:
         raise GarageError("mssn0900.bin has no talk points")
     point = bytearray(entry)
@@ -181,6 +202,25 @@ def corn_point(data: bytes) -> Optional[int]:
     return n - 1 if _u32(entry, 0x16C) == 1 and _u32(data, people) == CORN_ID and _u32(entry, 4) == 0 else None
 
 
+def verify_files(expected: Dict[str, bytes]) -> List[str]:
+    """Write again each file whose content is no longer `expected` (the game deletes a cache copy and reads the disc file
+    again when it finds a leftover "~" marker, see talk.drop_marker; or the copy is simply gone). Returns the names."""
+    redone = []
+    for path, data in expected.items():
+        try:
+            with open(path, "rb") as f:
+                same = f.read() == data
+        except OSError:
+            same = False
+        if not same:
+            try:
+                GaragePatch._write(path, data)
+                redone.append(os.path.basename(path))
+            except OSError:
+                pass
+    return redone
+
+
 class GaragePatch:
     """Reads the original Garage mission and talk files once and writes Corn's versions into the engine's cache mirror."""
 
@@ -193,6 +233,7 @@ class GaragePatch:
         self.mission_cache = jsrf_talk.cache_file(root, GARAGE_FILE)
         self.question_cache = jsrf_talk.cache_file(root, talk_parts(QUESTION_TALK))
         self.status_cache = jsrf_talk.cache_file(root, talk_parts(STATUS_TALK))
+        self.expected: Dict[str, bytes] = {}           # cache file -> what the client wrote there
         self.mission: Optional[bytes] = None
         self.speaker: Optional[bytes] = None           # TE001 (Corn's face and voice, the four-page layout)
         self.template: Optional[bytes] = None          # TE124 (the Yes / No layout)
@@ -226,10 +267,12 @@ class GaragePatch:
         if os.path.isfile(path):
             with open(path, "rb") as f:
                 if f.read() == data:
+                    jsrf_talk.drop_marker(path)
                     return
         with open(path, "r+b" if os.path.isfile(path) else "wb") as f:
             f.write(data)
             f.truncate(len(data))
+        jsrf_talk.drop_marker(path)
 
     def question_file(self, question: Tuple[jsrf_talk.Page, jsrf_talk.Page, jsrf_talk.Page]) -> bytes:
         return padded(jsrf_talk.build_choice(self.template, self.speaker, *question))
@@ -247,6 +290,7 @@ class GaragePatch:
             self._write(self.question_cache, q)
             self._write(self.status_cache, s)
             self._write(self.mission_cache, self.mission)     # last: Corn stands there only once his talks are ready
+            self.expected = {self.question_cache: q, self.status_cache: s, self.mission_cache: self.mission}
         except (OSError, jsrf_talk.TalkError) as e:
             self.error = "could not write Corn's Garage files: %s" % e
             self.restore()
@@ -263,7 +307,9 @@ class GaragePatch:
         if self.status_shown == list(pages):
             return True
         try:
-            self._write(self.status_cache, self.status_file(pages))
+            data = self.status_file(pages)
+            self._write(self.status_cache, data)
+            self.expected[self.status_cache] = data
         except (OSError, jsrf_talk.TalkError) as e:
             self.error = "could not write Corn's Garage talk: %s" % e
             return False
@@ -284,7 +330,12 @@ class GaragePatch:
                 good = False
         self.applied = False
         self.status_shown = None
+        self.expected = {}
         return good
+
+    def verify(self) -> List[str]:
+        """Write again any of Corn's Garage files that is no longer what the client wrote. Returns the file names."""
+        return verify_files(self.expected) if self.applied else []
 
 
 # ---- Mystery Tapes in the free-skate area missions (2026-11-19 evening) ----------------------------------------------
@@ -336,6 +387,7 @@ class TapeMissions:
         self.error = ""
         self.applied = False
         self.files: List[Tuple[str, str]] = []         # (original in Media, cache copy) of each mission with a tape
+        self.expected: Dict[str, bytes] = {}           # cache copy -> what apply wrote
         media = jsrf_talk.media_file(root, GARAGE_FILE)
         if not media:
             self.error = "could not find Media\\Mission under %s" % root
@@ -367,6 +419,7 @@ class TapeMissions:
                     data = build_tape_mission(f.read())
                 if data is not None:
                     GaragePatch._write(cache, data)
+                    self.expected[cache] = data
                     done += 1
             except OSError as e:
                 self.error = "could not write %s: %s" % (cache, e)
@@ -386,4 +439,10 @@ class TapeMissions:
                 self.error = "could not put back %s: %s" % (cache, e)
                 good = False
         self.applied = False
+        self.expected = {}
         return good
+
+    def verify(self) -> List[str]:
+        """Write again any copy that is no longer what apply wrote (gone, or the game's own file again). Returns the file
+        names written."""
+        return verify_files(self.expected) if self.applied else []

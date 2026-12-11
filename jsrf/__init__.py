@@ -414,4 +414,5 @@ class JSRFWorld(World):
             "start_characters": list(self.start_characters),
             "tape_items": bool(self.options.include_mystery_tapes),
             "release": RELEASE,                                  # the client warns when its own release differs
+            "death_link": bool(self.options.death_link),
         }

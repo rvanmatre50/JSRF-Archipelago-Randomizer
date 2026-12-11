@@ -35,6 +35,14 @@ _FILLER_MASK = sum(1 << i for i in COUNTER_FILLER_IDS)
 GAME_MGR_PTR = 0x0022FCE0          # pointer to the game manager
 LOADER_SLOT = 0x98 + 4 * 7         # manager sub-object #7 is the stage loader
 STAGE_CODE = 0x1D4                 # last requested packed stage code (hi << 16 | lo), 0 in the Garage
+# Every stage code is 0x000H000L (H and L single digits: the area table 0x1EFC88 is indexed by H % 10 * 10 + L % 10). A read
+# taken while a stage loads can land on memory the loader is reusing (user report 2026-11-26, on the way into 99th Street:
+# 0x544C554D, the text "MULT"); such a value is no stage and reads as "not set up yet".
+STAGE_CODE_MASK = 0xFFF0FFF0
+
+
+def plausible_stage(code: Optional[int]) -> bool:
+    return code is not None and code & STAGE_CODE_MASK == 0
 XBOX_RAM = 64 * 1024 * 1024
 
 # Mission objects (default.xbe constructor 0x4A910, vtable 0x1CAAB0). Writing hi, lo and then state 93 makes the engine build
@@ -157,6 +165,12 @@ P_CANS = 0xFA0
 P_CANS_MAX = 0xFA4
 P_CHAR = 0xFBC                     # character id (health is saved in variable 0x151 + this)
 P_FIELDS = 0x28                    # bytes read from P_HEALTH
+# Knocked out (DeathLink, 2026-12-10): the damage routine (0x93194..0x931D4) takes the hit off +0xF98 and, when health is
+# down to 0 or below, writes 0 there and 1 to +0xC44. The player's state handlers (0x91670, 0x91750, 0xA08C4, ...) then
+# switch to state 0x16 (0x9C550), the knockout that ends in the game over, unless +0xF14 is set (they look again later).
+# A new player object starts with +0xC44 = 0 (0x843A2). So +0xC44 = 1 is "went down", and writing health 0 and +0xC44 = 1
+# is the same knockout the police give.
+P_DOWN = 0xC44
 
 XBE_VA = 0x10000                   # the XBE header "XBEH" sits here, so the view's start is Xbox address 0
 ENGINE_EXE = "jsrf_recomp.exe"
@@ -247,6 +261,9 @@ JET_RUN_OF_LOCATION = {JET_LOCATION_OF[(run.area, run.hi)]: run for run in TEST_
 TAG_OF_LOCATION = {tag_id(area, slot): (area, slot) for area, slot in TAG_PARTS}
 RESTORABLE = (frozenset(SOUL_OF_LOCATION) | frozenset(RIVAL_FLAG_OF_LOCATION) | frozenset(JET_RUN_OF_LOCATION)
               | frozenset(TAG_OF_LOCATION))
+# What the client's own record keeps (client.note_own_progress): everything it can put back, the Mystery Tape pickups too
+# (those come back through sync_tapes, as pickup flag 13 + N).
+OWN_RECORDED = RESTORABLE | frozenset(TAPE_LOCATIONS.values())
 
 
 def restore_plan(location_ids) -> Dict[str, set]:
@@ -298,7 +315,8 @@ class JSRFGame:
         loader = self._u32(gm + LOADER_SLOT)
         if not loader or loader >= XBOX_RAM - 0x400:
             return None
-        return self._u32(loader + STAGE_CODE)
+        code = self._u32(loader + STAGE_CODE)
+        return code if plausible_stage(code) else None
 
     # ---- mission object and the bounce (the only place the client writes to the game) ----
 
@@ -504,13 +522,16 @@ class JSRFGame:
         return out
 
     def defuse_tape_event(self, addr: int, tape: int) -> bool:
-        """Make a playing tape sequence set no flags when it ends (see TAPE_EVENT_VTABLE). True when it holds."""
+        """Make a playing sequence of a game-numbered tape N record only its pickup when it ends: +0xA4 := 13 + N, so the
+        destructor sets the pickup flag 13 + N (and 97 + 5N .., used by nothing) instead of tape flag N and the challenge
+        open flags; the pickup counts even if the client looks away before the end (2026-12-10; 0x200 + N before, which
+        set nothing). True when it holds."""
         write = getattr(self.reader, "write", None)
         if write is None or self._u32(addr) != TAPE_EVENT_VTABLE or self._u32(addr + TE_TAPE) != tape:
             return False
-        if not write(addr + TE_TAPE, struct.pack("<I", TAPE_DEFUSED + tape)):
+        if not write(addr + TE_TAPE, struct.pack("<I", TAPE_PICKED_BASE + tape)):
             return False
-        return self._u32(addr + TE_TAPE) == TAPE_DEFUSED + tape
+        return self._u32(addr + TE_TAPE) == TAPE_PICKED_BASE + tape
 
     def riddle_bits(self) -> Optional[int]:
         """The first 320 Riddle Tape flags as one number (bit N = flag N; the challenge setup flags go up to 256), or None
@@ -848,7 +869,7 @@ class JSRFGame:
             return None
         f = lambda off: struct.unpack_from("<i", raw, off - P_HEALTH)[0]
         p = {"addr": addr, "health": f(P_HEALTH), "health_max": f(P_HEALTH_MAX), "cans": f(P_CANS),
-             "cans_max": f(P_CANS_MAX), "char": f(P_CHAR)}
+             "cans_max": f(P_CANS_MAX), "char": f(P_CHAR), "down": self._u32(addr + P_DOWN) == 1}
         if not (0 <= p["char"] < 24 and 0 < p["cans_max"] <= 999 and 0 <= p["cans"] <= p["cans_max"]
                 and 0 < p["health_max"] <= 1_000_000 and 0 <= p["health"] <= p["health_max"]):
             return None
@@ -858,7 +879,7 @@ class JSRFGame:
         """Fill the live player's spray cans and/or health to their max. Returns the player values written, or None."""
         write = getattr(self.reader, "write", None)
         p = self.player()
-        if write is None or p is None:
+        if write is None or p is None or p["down"]:              # knocked out: the refill waits for the next player
             return None
         ok = True
         if cans:
@@ -866,6 +887,17 @@ class JSRFGame:
         if health:
             ok &= bool(write(p["addr"] + P_HEALTH, struct.pack("<i", p["health_max"])))
         return p if ok else None
+
+    def knock_out(self) -> bool:
+        """Knock the live player out the way a hit does when health runs out (see P_DOWN): health 0, +0xC44 = 1. True
+        when both writes read back."""
+        write = getattr(self.reader, "write", None)
+        p = self.player()
+        if write is None or p is None:
+            return False
+        if not (write(p["addr"] + P_HEALTH, struct.pack("<i", 0)) and write(p["addr"] + P_DOWN, struct.pack("<I", 1))):
+            return False
+        return self._u32(p["addr"] + P_HEALTH) == 0 and self._u32(p["addr"] + P_DOWN) == 1
 
     def current_character(self) -> Optional[int]:
         """The character you play as (game variable 0xD), or None when it cannot be read or is not a character id."""
