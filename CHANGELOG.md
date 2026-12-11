@@ -27,3 +27,19 @@ First public alpha.
   seeds are needed for the new check.
 - Picking up a Mystery Tape can no longer leave you stuck in the pickup animation. The game now records the pickup
   itself and removes the tape, even when the client isn't watching at that moment.
+- No more false "Stage ... is not mapped to an area yet" message while a level loads: a stage value read mid-load that
+  isn't a real stage is ignored.
+- Installs of JSRF Unleashed that are not portable (cache in %LOCALAPPDATA%\JSRF Unleashed, or the game in another
+  folder) now work: the client finds the game and the engine's cache from JSRF Unleashed's own settings and log, so
+  Corn's talks and Tower question, the Garage and the Mystery Tape missions take effect. Before, a Mystery Tape whose
+  item had arrived did not appear in its level, and Corn had only his normal lines.
+- A Mystery Tape picked up while the client wasn't watching now still sends its check.
+- The client checks its game files each time you change areas and writes them again if the game replaced them (the game
+  throws a cached file away when an earlier cache write was cut short).
+- Death Link (option, off by default): going down (health out) or losing a rival gang battle sends a death; a death
+  from someone else is a game over, the game's own way. Deaths that arrive in the Garage wait until you skate into an
+  area.
+- After a game over, whether you Continue or start a New Game, the client now puts back everything you did in this seed,
+  including checks still held for a locked area and Mystery Tape pickups.
+- With Corn received as a character, he no longer also stands at his crew spot with his normal line: the only Corn in
+  the Garage is the one who talks about Gouji's Tower.

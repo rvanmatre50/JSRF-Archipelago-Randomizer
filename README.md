@@ -2,7 +2,7 @@
 
 An [Archipelago](https://archipelago.gg) world and client for Jet Set Radio Future, played on JSRF Unleashed for Windows.
 
-**Current release: v1.4a (alpha).**
+**Current release: v1.0a (alpha).**
 
 ## What it does
 
@@ -25,6 +25,9 @@ arrives, and what you find in the city is sent out to the multiworld.
 tape), Graffiti Soul items, Gouji's Tower Unlock, and Spray Can / Health refills as filler.
 
 **Goals:** defeat Gouji in Gouji's Tower, or earn a set number of Jet ranks on Roboy's Test Runs.
+
+**Death Link** (optional): going down or losing a rival gang battle takes everyone with Death Link down, and their deaths
+knock you out. The client puts back your progress after the game over.
 
 The client runs beside the game. It sends your checks, hands you your items, turns you back from areas you haven't
 unlocked, has Corn tell you what's going on, and shows the items you receive on the game screen.

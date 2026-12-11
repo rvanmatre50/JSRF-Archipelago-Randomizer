@@ -263,6 +263,21 @@ Jet Set Radio Future:
     recruits: 50
     all: 0
 
+  ##############
+  # Multiworld #
+  ##############
+  death_link:
+    # When you go down, everyone else with Death Link goes down too, and
+    # the other way round. You go down when your health runs out or when you
+    # lose a rival gang battle (Doom Riders, Love Shockers, Immortals).
+    # 
+    # A death from someone else knocks you out the game's own way: game over
+    # and back to the main menu. Continue or start a New Game: the client
+    # puts back everything you had done in this seed. A death that comes in
+    # while you are in the Garage waits until you skate into an area.
+    'false': 50
+    'true': 0
+
   ###########################
   # Item & Location Options #
   ###########################
