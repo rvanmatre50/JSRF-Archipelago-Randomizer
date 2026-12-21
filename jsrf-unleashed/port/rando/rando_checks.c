@@ -1,0 +1,1014 @@
+/* Archipelago fork: the jsrf apworld's checks and items inside the engine.
+ *
+ * This is the external client's job (jsrf.apworld, client.py and game.py)
+ * moved into the game: the same flags, the same tables (rando_tables.h is made
+ * from the apworld's own data by gen_tables.py) and the same rules, run on the
+ * game's own thread instead of reading the game from another process.
+ *
+ * Checks found in the save, scanned a few times a second:
+ *   Graffiti Souls and Street Challenge souls (Get bits), Mystery Tapes
+ *   (Riddle Tape flag N, or 13 + N in a save from the client's tape missions),
+ *   rival battles (Global flags 15-17), Jet ranks (the Test Run top-5 tables),
+ *   tag spots (the saved tag record and the loaded spots; only with the
+ *   include_tags option), and characters the game unlocks (roster bits that
+ *   were not put there by an item).
+ * A check from an area whose Unlock item has not arrived is held until it does
+ * (client.split_by_unlock).
+ *
+ * Items acted on:
+ *   area Unlocks (they release held checks), characters (the roster:
+ *   client.sync_roster), Graffiti Souls (the game's soul counter:
+ *   client.sync_soul_counter), Spray Can and Health Refills (once each, counted
+ *   in a file so a restart does not hand them out again).
+ *   Mystery Tape items, the Tower Unlock and the goal are not handled yet.
+ *
+ * Saves: a save is tied to the seed by the same marker the client writes
+ * (Global flags 480-511), so a save the client tied is recognised here. A save
+ * with progress this seed has not seen, or another seed's, is left alone (no
+ * checks sent, nothing written) until Archipelago > Use This Save. */
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
+#include <stddef.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <time.h>
+#endif
+#include "recomp/gen/recomp_types.h"
+#include "rando/rando.h"
+#include "rando/rando_mem.h"
+#include "rando/rando_tables.h"
+
+/* ---- game addresses (default.xbe; the client's game.py) ---------------------- */
+#define XBOX_RAM          (64u << 20)
+#define FLAG_MGR          0x001EFFB0u
+#define CHAPTER_NUMBER    (FLAG_MGR + 0x4u)        /* the story chapter (New Game 1; Roboy's Test Runs need 9) */
+#define ROSTER            (FLAG_MGR + 0x14u)       /* playable characters, bit = character id */
+#define GLOBAL_FLAGS      (FLAG_MGR + 0x58u)       /* story flag bank 2, LSB first */
+#define SAVE_MARKER       (GLOBAL_FLAGS + 0x3Cu)   /* Global flags 480-511: the seed's save marker */
+#define RIDDLE_TAPE_FLAGS (FLAG_MGR + 0x98u)       /* bank 3: Mystery Tape N = bit N */
+#define SOUL_APPEAR       (FLAG_MGR + 0xD8u)       /* 256 bits each: a Street Challenge soul appeared (cleared) */
+#define SOUL_GET          (FLAG_MGR + 0xF8u)
+#define SOUL_POSSESS      (FLAG_MGR + 0x118u)
+#define TAG_RECORD        (FLAG_MGR + 4u * 0x5Eu)  /* slot (area, s) at + 8 * (area * 80 + s) */
+#define TAG_AREAS         16
+#define TAG_SLOTS         80
+#define JET_RECORDS       (FLAG_MGR + 0x2A9Cu)     /* Test Run top-5 tables */
+#define GAME_MGR_PTR      0x0022FCE0u
+#define LOADER_SLOT       (0x98u + 4u * 7u)        /* manager sub-object 7: the stage loader */
+#define STAGE_CODE        0x1D4u                   /* the stage last asked for (hi << 16 | lo), 0 = Garage */
+#define STAGE_CODE_MASK   0xFFF0FFF0u
+#define VAR_BASE          0x7868u                  /* manager variables */
+#define CHAR_VAR          0x151u                   /* + character: -1 once the character has joined */
+#define GRAFFITI_MGR      0x002314B0u
+#define SPOT_LIST         0x808u                   /* first loaded spot; next at spot + 0x10C */
+#define SPOT_PARTS        0x98u
+#define SPOT_STATE        0xA4u
+#define SPOT_STAGE        0xB8u
+#define SPOT_SLOT         0xBCu
+#define SPOT_NEXT         0x10Cu
+#define MAX_SPOTS         1024
+#define P_CANS            0xFA0u                   /* player object: spray cans, max at + 4 */
+#define P_HEALTH          0xF98u
+
+#define SCAN_MS           300      /* how often the save is scanned for checks */
+#define RESTORE_MS        2000     /* how often a save is looked at for progress it lacks */
+#define SETTLE_MS         3000     /* after connecting, wait for the item list before changing the game */
+
+static uint32_t now_ms(void)
+{
+#ifdef _WIN32
+    return (uint32_t)GetTickCount64();
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)(ts.tv_sec * 1000u + ts.tv_nsec / 1000000u);
+#endif
+}
+
+static int in_ram(uint32_t addr, uint32_t span) { return rando_readable(addr, span); }   /* rando_mem.h */
+static int bit_of(uint32_t base, unsigned i) { return (int)((MEM32(base + 4u * (i >> 5)) >> (i & 31u)) & 1u); }
+
+/* An on-screen notice, printf-style (drawn in the game's own font, src/nv2a_gl/nv2a_gl.c) */
+static void notice(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void notice(const char *fmt, ...)
+{
+    char text[160];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(text, sizeof text, fmt, ap);
+    va_end(ap);
+    nv_window_notice(text);
+}
+
+/* ---- tables ------------------------------------------------------------------ */
+static int64_t g_loc_ids[RANDO_LOCATIONS];
+enum { K_OTHER, K_SOUL, K_RIVAL, K_JET, K_TAG, K_TAPE };
+static uint8_t g_kind[RANDO_LOCATIONS];    /* what a location is, and its row in that table */
+static uint16_t g_row[RANDO_LOCATIONS];
+static int loc_index(int64_t id);
+static int16_t g_tag_at[TAG_AREAS][TAG_SLOTS];       /* tag spot -> k_rando_tags index, -1 = none */
+static int g_tables_ready;
+
+static void tables_init(void)
+{
+    size_t i;
+    if (g_tables_ready) return;
+    for (i = 0; i < RANDO_LOCATIONS; i++) g_loc_ids[i] = k_rando_locations[i].location;
+    memset(g_tag_at, 0xFF, sizeof g_tag_at);
+    for (i = 0; i < RANDO_TAGS; i++)
+        if (k_rando_tags[i].record_area < TAG_AREAS && k_rando_tags[i].slot < TAG_SLOTS)
+            g_tag_at[k_rando_tags[i].record_area][k_rando_tags[i].slot] = (int16_t)i;
+#define KIND(table, count, k) for (i = 0; i < count; i++) { int x_ = loc_index(table[i].location); \
+                                  if (x_ >= 0) { g_kind[x_] = k; g_row[x_] = (uint16_t)i; } }
+    KIND(k_rando_soul_checks, RANDO_SOUL_CHECKS, K_SOUL)
+    KIND(k_rando_rivals, RANDO_RIVALS, K_RIVAL)
+    KIND(k_rando_jets, RANDO_JETS, K_JET)
+    KIND(k_rando_tags, RANDO_TAGS, K_TAG)
+    KIND(k_rando_tapes, RANDO_TAPES, K_TAPE)
+#undef KIND
+    g_tables_ready = 1;
+}
+
+/* location id -> its index in k_rando_locations (sorted by id), -1 if unknown */
+static int loc_index(int64_t id)
+{
+    int lo = 0, hi = (int)RANDO_LOCATIONS - 1;
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2;
+        if (k_rando_locations[mid].location == id) return mid;
+        if (k_rando_locations[mid].location < id) lo = mid + 1; else hi = mid - 1;
+    }
+    return -1;
+}
+
+static const RandoCharUnlock *unlock_of(int c)
+{
+    size_t i;
+    for (i = 0; i < RANDO_CHAR_UNLOCKS; i++)
+        if (k_rando_char_unlocks[i].chr == c) return &k_rando_char_unlocks[i];
+    return NULL;
+}
+
+static const RandoItem *item_kind(int64_t item)
+{
+    size_t i;
+    for (i = 0; i < RANDO_ITEMS; i++)
+        if (k_rando_items[i].item == item) return &k_rando_items[i];
+    return NULL;
+}
+
+/* ---- state ------------------------------------------------------------------- */
+static RandoSlotInfo g_info;            /* from the server's Connected packet */
+static int g_gen_seen;                  /* g_info.gen acted on */
+static uint32_t g_connected_at, g_last_scan;
+static int g_scan_now;                  /* a soul was just picked up: scan at once */
+static int g_burst;                     /* the first scan after connecting: report what the save has, in one notice */
+
+static uint8_t g_state[RANDO_LOCATIONS];   /* RANDO_LOC_* as the server last said */
+static uint8_t g_sent[RANDO_LOCATIONS];    /* sent since this connection was made */
+static uint8_t g_held[RANDO_LOCATIONS];    /* found but held for an area Unlock (told once) */
+static uint16_t g_held_told;               /* areas whose held checks were told about */
+static uint32_t g_char_found;              /* characters the game unlocked whose check is still to go out */
+
+static int64_t *g_items;                   /* the server's item list, in order */
+static int g_item_count, g_item_cap;
+static uint16_t g_area_items;              /* area Unlock items received (bit = area index) */
+static uint32_t g_char_items;              /* character items received (bit = character) */
+static int g_soul_items, g_refill_items, g_tower_item;
+static uint16_t g_tape_items;              /* Mystery Tape items received (bit = area index) */
+static uint8_t g_own[RANDO_LOCATIONS];     /* done in this seed's game (kept in the progress file): put back if a save lacks it */
+static uint32_t g_restore_at;
+static int g_tags_done = -1, g_challenges_done = -1, g_jets_done = -1;   /* the Tower's and the Jet goal's counts (-1: not read) */
+static int g_goal_told;
+static int g_frame_notices, g_frame_more;  /* item notices this frame (a long list collapses) */
+
+/* What a restart must not repeat, kept per seed and slot in <data folder>/ap-cache. */
+static char g_progress_file[700];
+static int g_progress_loaded, g_progress_dirty;
+static int g_shown;                        /* items of the list announced on screen */
+static int g_refills_done;                 /* refill items handed out */
+static int g_tower_asked;                  /* Corn asked about the Tower by himself */
+
+static enum { SAVE_WAITING, SAVE_OK, SAVE_OLD, SAVE_FOREIGN } g_save, g_save_told = SAVE_WAITING;
+static int g_roster_last_valid;
+static uint32_t g_roster_last;
+static int g_counter_told, g_counter_cap_told;
+
+/* ---- the progress file -------------------------------------------------------- */
+static void progress_load(void)
+{
+    char dir[512], name[160], line[128];
+    size_t i;
+    FILE *fp;
+    if (!g_info.ready || !g_info.seed[0]) return;
+    snprintf(name, sizeof name, "jsrf-%s-%d-%d.txt", g_info.seed, g_info.team, g_info.slot_id);
+    for (i = 0; name[i]; i++)
+        if (!((name[i] >= '0' && name[i] <= '9') || (name[i] >= 'a' && name[i] <= 'z') || (name[i] >= 'A' && name[i] <= 'Z')
+              || name[i] == '-' || name[i] == '.')) name[i] = '_';
+    rando_data_dir(dir, sizeof dir);
+    snprintf(g_progress_file, sizeof g_progress_file, "%s/ap-cache/%s", dir, name);
+    g_shown = g_refills_done = g_tower_asked = 0;
+    memset(g_own, 0, sizeof g_own);
+    fp = fopen(g_progress_file, "rb");
+    if (fp) {
+        while (fgets(line, sizeof line, fp)) {
+            if (!strncmp(line, "shown ", 6)) g_shown = atoi(line + 6);
+            else if (!strncmp(line, "refills ", 8)) g_refills_done = atoi(line + 8);
+            else if (!strncmp(line, "tower_asked ", 12)) g_tower_asked = atoi(line + 12);
+            else if (!strncmp(line, "done ", 5)) {
+                int ix = loc_index(strtoll(line + 5, NULL, 10));
+                if (ix >= 0) g_own[ix] = 1;
+            }
+        }
+        fclose(fp);
+    }
+    g_progress_loaded = 1;
+    g_progress_dirty = 0;
+    fprintf(stderr, "[RANDO] progress %s: %d items shown, %d refills handed out\n", g_progress_file, g_shown, g_refills_done);
+}
+
+static void progress_save(void)
+{
+    FILE *fp;
+    if (!g_progress_loaded || !g_progress_dirty) return;
+    fp = fopen(g_progress_file, "wb");
+    if (!fp) { fprintf(stderr, "[RANDO] could not write %s\n", g_progress_file); g_progress_dirty = 0; return; }
+    fprintf(fp, "shown %d\nrefills %d\ntower_asked %d\n", g_shown, g_refills_done, g_tower_asked);
+    {   /* what this seed's game has shown done (put back into a save that lacks it: a game over, a New Game) */
+        size_t i;
+        for (i = 0; i < RANDO_LOCATIONS; i++)
+            if (g_own[i]) fprintf(fp, "done %lld\n", (long long)k_rando_locations[i].location);
+    }
+    fclose(fp);
+    g_progress_dirty = 0;
+}
+
+/* ---- items ------------------------------------------------------------------- */
+void rando_checks_reset(void)
+{
+    g_item_count = 0;
+    g_area_items = 0;
+    g_char_items = 0;
+    g_soul_items = g_refill_items = g_tower_item = 0;
+    g_tape_items = 0;
+    g_progress_loaded = 0;
+    g_gen_seen = 0;
+    g_char_found = 0;
+    g_roster_last_valid = 0;
+    memset(g_sent, 0, sizeof g_sent);
+    memset(g_state, 0, sizeof g_state);
+}
+
+static int g_live_ready;                /* the current connection's Connected packet has been handled */
+
+static void take_info(void)
+{
+    RandoSlotInfo info;
+    char before[100], after[100];
+    rando_ap_slot_info(&info);
+    g_live_ready = info.ready;
+    if (!info.ready || info.gen == g_gen_seen) return;
+    snprintf(before, sizeof before, "%s|%d|%d", g_info.seed, g_info.team, g_info.slot_id);
+    snprintf(after, sizeof after, "%s|%d|%d", info.seed, info.team, info.slot_id);
+    g_info = info;
+    g_gen_seen = info.gen;
+    rando_talk_corn_intro(info.start_area >= 0 && info.start_area < RANDO_AREA_COUNT ? k_rando_area_names[info.start_area] : NULL);
+    rando_talk_tapes(info.tape_items);
+    if (!g_progress_loaded || strcmp(before, after) != 0) progress_load();
+    /* (re)connected: the server has the item list sent again and wants every check again */
+    memset(g_sent, 0, sizeof g_sent);
+    memset(g_held, 0, sizeof g_held);
+    g_held_told = 0;
+    g_connected_at = now_ms();
+    g_burst = 1;
+    g_scan_now = 1;
+    g_save = SAVE_WAITING;
+    rando_ap_location_states(g_loc_ids, g_state, (int)RANDO_LOCATIONS);
+}
+
+void rando_checks_item(int index, int64_t item, int flags, int from, const char *finder, const char *name)
+{
+    const RandoItem *k;
+    if (index < g_item_count) return;              /* already had: the list comes again on each connect */
+    take_info();
+    if (g_item_count == g_item_cap) {
+        int cap = g_item_cap ? g_item_cap * 2 : 256;
+        int64_t *p = (int64_t *)realloc(g_items, (size_t)cap * sizeof *p);
+        if (!p) return;
+        g_items = p;
+        g_item_cap = cap;
+    }
+    g_items[g_item_count++] = item;
+    k = item_kind(item);
+    if (k) {
+        switch (k->kind) {
+        case RANDO_ITEM_AREA: g_area_items |= (uint16_t)(1u << k->arg); g_scan_now = 1; break;
+        case RANDO_ITEM_CHAR: g_char_items |= 1u << k->arg; break;
+        case RANDO_ITEM_SOUL: g_soul_items++; break;
+        case RANDO_ITEM_CANS: case RANDO_ITEM_HEALTH: g_refill_items++; break;
+        case RANDO_ITEM_TOWER: g_tower_item = 1; break;
+        case RANDO_ITEM_TAPE: g_tape_items |= (uint16_t)(1u << k->arg); break;
+        default: break;
+        }
+    }
+    fprintf(stderr, "[RANDO] item %d: %s (%lld) from %s%s\n", index, name, (long long)item,
+            from == RANDO_FROM_OWN ? "this slot" : from == RANDO_FROM_PLAYER ? finder : from == RANDO_FROM_START ? "the start"
+            : "the server", g_progress_loaded && index < g_shown ? " (had)" : "");
+    if (g_progress_loaded && index >= g_shown) {
+        if (g_frame_notices < 4) {                  /* the old client's wording (overlay.format_notice) */
+            const char *c;
+            /* starting and console items come without their class (the server sends flags 0): the apworld's own */
+            if ((from == RANDO_FROM_START || from == RANDO_FROM_SERVER) && k) flags = k->flags;
+            c = rando_item_color(flags);
+            switch (from) {
+            case RANDO_FROM_OWN:    notice("You found your own %s%s%s", c, name, RANDO_COLOR_END); break;
+            case RANDO_FROM_PLAYER: notice("%s found your %s%s%s", finder, c, name, RANDO_COLOR_END); break;
+            case RANDO_FROM_START:  notice("You start with %s%s%s", c, name, RANDO_COLOR_END); break;
+            default:                notice("Received %s%s%s", c, name, RANDO_COLOR_END); break;
+            }
+        }
+        else g_frame_more++;
+        g_frame_notices++;
+        g_shown = index + 1;
+        g_progress_dirty = 1;
+    }
+}
+
+/* Refill items not handed out yet: fill the spray cans and/or health once (several waiting collapse into one). */
+static void apply_refills(uint32_t player)
+{
+    int i, n = 0, cans = 0, health = 0;
+    if (g_refills_done >= g_refill_items || !player) return;
+    if (MEM32(player + 0xC44u) == 1) return;       /* knocked out */
+    for (i = 0; i < g_item_count; i++) {
+        const RandoItem *k = item_kind(g_items[i]);
+        if (!k || (k->kind != RANDO_ITEM_CANS && k->kind != RANDO_ITEM_HEALTH)) continue;
+        if (n++ < g_refills_done) continue;
+        if (k->kind == RANDO_ITEM_CANS) cans = 1; else health = 1;
+    }
+    if (cans) {
+        int32_t max = (int32_t)MEM32(player + P_CANS + 4u);
+        if (max <= 0 || max > 9999) return;
+        fprintf(stderr, "[RANDO] spray cans %d -> %d\n", (int32_t)MEM32(player + P_CANS), max);
+        MEM32(player + P_CANS) = (uint32_t)max;
+    }
+    if (health) {
+        int32_t max = (int32_t)MEM32(player + P_HEALTH + 4u);
+        if (max <= 0 || max > 9999) return;
+        fprintf(stderr, "[RANDO] health %d -> %d\n", (int32_t)MEM32(player + P_HEALTH), max);
+        MEM32(player + P_HEALTH) = (uint32_t)max;
+    }
+    g_refills_done = g_refill_items;
+    g_progress_dirty = 1;
+}
+
+/* ---- the game ---------------------------------------------------------------- */
+static int game_loaded(void)
+{
+    uint32_t w;
+    for (w = 0; w < 8; w++) {
+        uint64_t preset = w < 2 ? RANDO_TEST_RUN_SOULS_LO >> (32 * w) : w < 4 ? RANDO_TEST_RUN_SOULS_HI >> (32 * (w - 2)) : 0;
+        uint32_t m = (uint32_t)preset;
+        if ((MEM32(SOUL_GET + 4u * w) & m) != m) return 0;
+    }
+    return 1;
+}
+
+/* The stage the game last loaded (0 = Garage), or -1 while the loader is not set up or mid-load. */
+static int64_t current_stage(void)
+{
+    uint32_t gm = MEM32(GAME_MGR_PTR), loader, code;
+    if (!in_ram(gm, 0x400)) return -1;
+    loader = MEM32(gm + LOADER_SLOT);
+    if (!in_ram(loader, 0x400)) return -1;
+    code = MEM32(loader + STAGE_CODE);
+    return code & STAGE_CODE_MASK ? -1 : (int64_t)code;
+}
+
+static uint32_t player_object(void)
+{
+    uint32_t gm = MEM32(GAME_MGR_PTR), ctrl, slot, p;
+    if (!in_ram(gm, 0x8000)) return 0;                  /* slots up to +0x494 */
+    ctrl = MEM32(gm + 0x98u + 4u * 12u);
+    if (!in_ram(ctrl, 0x1000)) return 0;
+    slot = MEM32(ctrl + 0x8D4u);
+    if (slot >= 0x100) return 0;
+    p = MEM32(gm + 0x98u + 4u * slot);
+    return in_ram(p, 0x1000) ? p : 0;
+}
+
+static int tag_done(uint32_t state, uint32_t parts)
+{
+    uint32_t i, n = parts < 10 ? parts : 10;
+    for (i = 0; i < n; i++)
+        if (((state >> (3 * i)) & 7u) == 7u) return 0;
+    return 1;
+}
+
+static int loc_open(int i) { return i >= 0 && g_state[i] == RANDO_LOC_MISSING && !g_sent[i]; }
+
+/* Every check the save shows done, as indexes into k_rando_locations (client: collected_locations + char_found). */
+static int find_checks(int *out)
+{
+    int n = 0, i;
+    size_t k;
+    uint32_t w;
+#define ADD(id) do { int ix_ = loc_index(id); if (ix_ >= 0) out[n++] = ix_; } while (0)
+    for (k = 0; k < RANDO_SOUL_CHECKS; k++)
+        if (bit_of(SOUL_GET, k_rando_soul_checks[k].bit)) ADD(k_rando_soul_checks[k].location);
+    w = MEM32(RIDDLE_TAPE_FLAGS);
+    for (k = 0; k < RANDO_TAPES; k++)        /* with tape items flag N follows the item: the pickup is 13 + N */
+        if ((!g_info.tape_items && (w >> k_rando_tapes[k].flag & 1u)) || (w >> (RANDO_TAPE_PICKED_BASE + k_rando_tapes[k].flag) & 1u))
+            ADD(k_rando_tapes[k].location);
+    w = MEM32(GLOBAL_FLAGS);
+    for (k = 0; k < RANDO_RIVALS; k++)
+        if (w >> k_rando_rivals[k].flag & 1u) ADD(k_rando_rivals[k].location);
+    for (k = 0; k < RANDO_JETS; k++) {
+        uint8_t rank = MEM8(JET_RECORDS + k_rando_jets[k].offset);
+        if (rank >= RANDO_JET_RANK && rank <= RANDO_JET_RANK_MAX) ADD(k_rando_jets[k].location);
+    }
+    {   /* tag spots: counted for the Tower always, checks only with include_tags */
+        static uint8_t seen[RANDO_TAGS];
+        int written[TAG_AREAS];
+        uint32_t p, count = 0, visited[64];
+        memset(seen, 0, sizeof seen);
+        for (i = 0; i < TAG_AREAS; i++) {             /* an area record never written has nothing to read */
+            uint32_t s;
+            written[i] = 0;
+            for (s = 0; s < TAG_SLOTS * 2 && !written[i]; s++)
+                if (MEM32(TAG_RECORD + 8u * (uint32_t)i * TAG_SLOTS + 4u * s)) written[i] = 1;
+        }
+        for (k = 0; k < RANDO_TAGS; k++) {
+            const RandoTag *t = &k_rando_tags[k];
+            if (written[t->record_area] && tag_done(MEM32(TAG_RECORD + 8u * (t->record_area * TAG_SLOTS + t->slot)), t->parts))
+                seen[k] = 1;
+        }
+        /* the loaded stage's spots show a spray at once, before the game saves it */
+        p = MEM32(GRAFFITI_MGR + SPOT_LIST);
+        while (in_ram(p, 0x200) && count < MAX_SPOTS) {
+            uint32_t stage = MEM32(p + SPOT_STAGE), slot = MEM32(p + SPOT_SLOT);
+            int area = -1;
+            if (count < 64) {                         /* a loop in the list ends the walk */
+                uint32_t j;
+                for (j = 0; j < count; j++) if (visited[j] == p) break;
+                if (j < count) break;
+                visited[count] = p;
+            }
+            count++;
+            for (k = 0; k < RANDO_TAG_STAGES; k++)
+                if (k_rando_tag_stages[k].stage == stage) { area = k_rando_tag_stages[k].record_area; break; }
+            if (area >= 0 && slot < TAG_SLOTS && g_tag_at[area][slot] >= 0 && tag_done(MEM32(p + SPOT_STATE), MEM32(p + SPOT_PARTS)))
+                seen[g_tag_at[area][slot]] = 1;
+            p = MEM32(p + SPOT_NEXT);
+        }
+        g_tags_done = 0;
+        for (k = 0; k < RANDO_TAGS; k++)
+            if (seen[k]) {
+                g_tags_done++;
+                if (g_info.include_tags) ADD(k_rando_tags[k].location);
+            }
+    }
+    {   /* Street Challenges cleared (their soul appeared or was picked up) and Jet ranks, for the Tower and the goal */
+        int c = 0, j = 0;
+        for (k = 0; k < RANDO_CHALLENGE_SOULS; k++)
+            if (bit_of(SOUL_APPEAR, k_rando_challenge_souls[k]) || bit_of(SOUL_GET, k_rando_challenge_souls[k])) c++;
+        for (k = 0; k < RANDO_JETS; k++) {
+            uint8_t rank = MEM8(JET_RECORDS + k_rando_jets[k].offset);
+            if (rank >= RANDO_JET_RANK && rank <= RANDO_JET_RANK_MAX) j++;
+        }
+        g_challenges_done = c;
+        g_jets_done = j;
+    }
+    for (i = 0; i < 24; i++)
+        if (g_char_found >> i & 1u) {
+            const RandoCharUnlock *u = unlock_of(i);
+            if (u) ADD(u->location);
+        }
+#undef ADD
+    return n;
+}
+
+/* The old client's save marker: crc32("seed|team|slot") (zlib's CRC-32), never 0. */
+static uint32_t marker_value(void)
+{
+    char text[120];
+    uint32_t crc = 0xFFFFFFFFu;
+    size_t i;
+    int b;
+    if (!g_info.ready || !g_info.seed[0]) return 0;
+    snprintf(text, sizeof text, "%s|%d|%d", g_info.seed, g_info.team, g_info.slot_id);
+    for (i = 0; text[i]; i++) {
+        crc ^= (uint8_t)text[i];
+        for (b = 0; b < 8; b++) crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+    }
+    crc = ~crc;
+    return crc ? crc : 1;
+}
+
+/* client.save_ok: may this save be used with this seed? */
+static void check_save(const int *found, int n)
+{
+    uint32_t mine = marker_value(), marker = MEM32(SAVE_MARKER);
+    int i, fresh = 1;
+    if (!mine) { g_save = SAVE_WAITING; return; }
+    if (marker == mine) g_save = SAVE_OK;
+    else if (marker == 0) {
+        for (i = 0; i < n; i++)
+            if (g_state[found[i]] == RANDO_LOC_MISSING) fresh = 0;
+        if (!fresh) g_save = SAVE_OLD;
+        else {
+            MEM32(SAVE_MARKER) = mine;
+            g_save = SAVE_OK;
+            g_roster_last_valid = 0;
+            fprintf(stderr, "[RANDO] this save is now tied to this seed (marker %08X)%s\n", mine,
+                    n ? ": its progress matches the seed" : "");
+        }
+    } else g_save = SAVE_FOREIGN;
+    rando_talk_garage_enable(g_save != SAVE_OLD && g_save != SAVE_FOREIGN);
+    if (g_save != g_save_told) {
+        g_save_told = g_save;
+        if (g_save == SAVE_OLD) {
+            notice("This save has progress this seed hasn't seen: nothing is sent");
+            notice("Start a New Game, or use Archipelago > Use This Save");
+        } else if (g_save == SAVE_FOREIGN) {
+            notice("This save belongs to another seed: nothing is sent");
+            notice("Start a New Game, or use Archipelago > Use This Save");
+        }
+        fprintf(stderr, "[RANDO] save status %d (marker %08X, this seed %08X)\n", (int)g_save, marker, mine);
+    }
+}
+
+int rando_checks_save_ok(void) { return g_live_ready && g_info.ready && g_save == SAVE_OK; }
+int rando_checks_settled(void) { return rando_checks_save_ok() && now_ms() - g_connected_at >= SETTLE_MS; }
+uint16_t rando_checks_open_areas(void)
+{
+    return g_area_items | (g_info.start_area >= 0 && g_info.start_area < RANDO_AREA_COUNT ? (uint16_t)(1u << g_info.start_area) : 0);
+}
+const char *rando_checks_start_area(void)
+{
+    return g_info.start_area >= 0 && g_info.start_area < RANDO_AREA_COUNT ? k_rando_area_names[g_info.start_area] : NULL;
+}
+int rando_checks_goal_jets(void) { return g_info.goal_jets; }
+int rando_checks_death_link(void) { return g_info.ready && g_info.death_link; }
+int rando_checks_tower_asked(void) { return g_tower_asked; }
+void rando_checks_set_tower_asked(void) { if (!g_tower_asked) { g_tower_asked = 1; g_progress_dirty = 1; } }
+
+/* client.tower_missing_lines: what Gouji's Tower still needs, one short line each */
+static int tower_missing(char lines[4][64])
+{
+    int n = 0;
+    if (!g_tower_item) snprintf(lines[n++], 64, "Item: %s", RANDO_TOWER_UNLOCK_NAME);
+    if (g_soul_items < g_info.souls_required)
+        snprintf(lines[n++], 64, "%ss: %d of %d", RANDO_SOUL_ITEM_NAME, g_soul_items, g_info.souls_required);
+    if (g_info.tags_needed && g_tags_done < g_info.tags_needed) {
+        if (g_tags_done < 0) snprintf(lines[n++], 64, "Tag spots: %d needed", g_info.tags_needed);
+        else snprintf(lines[n++], 64, "Tag spots: %d of %d", g_tags_done, g_info.tags_needed);
+    }
+    if (g_info.challenges_needed && g_challenges_done < g_info.challenges_needed) {
+        if (g_challenges_done < 0) snprintf(lines[n++], 64, "Street Challenges: %d needed", g_info.challenges_needed);
+        else snprintf(lines[n++], 64, "Street Challenges: %d of %d", g_challenges_done, g_info.challenges_needed);
+    }
+    return n;
+}
+
+int rando_checks_tower_open(void)
+{
+    char lines[4][64];
+    return g_info.ready && !g_info.goal_jets && !tower_missing(lines);
+}
+
+void rando_checks_goal(const char *why)
+{
+    if (g_goal_told) return;
+    g_goal_told = 1;
+    rando_ap_goal();
+    fprintf(stderr, "[RANDO] goal complete: %s\n", why);
+    notice("Goal complete! %s", why);
+}
+
+/* Corn's status talk in the Garage (TE006), kept up to date; and the Jet Ranks goal */
+static void corn_status(void)
+{
+    if (g_info.goal_jets) {
+        int ready = -1, a;
+        if (game_loaded()) {
+            uint16_t open = rando_checks_open_areas();
+            ready = 0;
+            for (a = 0; a < RANDO_AREA_COUNT; a++) {
+                unsigned w, all = 1;
+                if (!(open >> a & 1u)) continue;
+                for (w = 0; w < 8; w++)
+                    if ((MEM32(SOUL_GET + 4u * w) & k_rando_area_souls[a][w]) != k_rando_area_souls[a][w]) all = 0;
+                ready += (int)all;
+            }
+        }
+        rando_talk_jet_status(g_jets_done, g_info.jets_needed, ready);
+        if (g_info.jets_needed && g_jets_done >= g_info.jets_needed) {
+            char why[40];
+            snprintf(why, sizeof why, "%d Jet ranks", g_jets_done);
+            rando_checks_goal(why);
+        }
+    } else {
+        char lines[4][64];
+        const char *p[4];
+        int n = tower_missing(lines), i;
+        for (i = 0; i < n; i++) p[i] = lines[i];
+        rando_talk_tower_status(p, n);
+    }
+}
+uint32_t rando_checks_crew(void) { return g_info.start_chars | g_char_items; }
+uint32_t rando_checks_start_chars(void) { return g_info.start_chars; }
+
+static int g_use_save;
+void rando_checks_use_save(void) { __atomic_store_n(&g_use_save, 1, __ATOMIC_RELEASE); }
+
+static void use_save(void)
+{
+    uint32_t mine = marker_value();
+    if (!mine) { notice("Connect to Archipelago first"); return; }
+    if (!game_loaded()) { notice("Load the save first"); return; }
+    MEM32(SAVE_MARKER) = mine;
+    g_roster_last_valid = 0;
+    g_save = g_save_told = SAVE_OK;
+    rando_talk_garage_enable(1);
+    g_burst = g_scan_now = 1;
+    notice("This save is now tied to this seed: its checks will be sent");
+    fprintf(stderr, "[RANDO] save tied to this seed by the menu (marker %08X)\n", mine);
+}
+
+/* ---- characters (client.roster_wanted / sync_roster) ------------------------- */
+static uint32_t roster_wanted(int64_t stage)
+{
+    uint32_t have = g_info.start_chars | g_char_items, mask = 0;
+    int c;
+    for (c = 0; c < 24; c++) {
+        const RandoCharUnlock *u;
+        if (!(have >> c & 1u)) continue;
+        u = unlock_of(c);
+        /* a received character whose own unlock is still to find stays out where that unlock happens (the game only runs
+           it for a character who has not joined) */
+        if (u && stage >= 0 && ((uint32_t)stage == u->stages[0] || (u->nstages > 1 && (uint32_t)stage == u->stages[1]))
+            && loc_open(loc_index(u->location)) && !(g_char_found >> c & 1u))
+            continue;
+        mask |= 1u << c;
+    }
+    for (c = 0; c < 24; c++)                          /* a found unlock keeps its bit until its check has gone out */
+        if (g_char_found >> c & 1u) {
+            const RandoCharUnlock *u = unlock_of(c);
+            int ix = u ? loc_index(u->location) : -1;
+            if (ix >= 0 && !g_sent[ix]) mask |= 1u << c;
+        }
+    if (!(mask & g_info.start_chars)) mask |= g_info.start_chars;   /* never an empty crew (the Garage would hang) */
+    return mask;
+}
+
+static void sync_roster(int64_t stage)
+{
+    uint32_t current = MEM32(ROSTER), wanted, received, baseline, added, removed, gm;
+    int c;
+    if (g_info.character_unlocks < 0) return;        /* a seed from before characters were items: hands off */
+    if (!current || current & ~0xFFFFFFu) return;
+    wanted = roster_wanted(stage);
+    received = g_info.start_chars | g_char_items;
+    baseline = g_roster_last_valid ? g_roster_last : received;
+    for (c = 0; c < 24; c++) {
+        const RandoCharUnlock *u;
+        int ix;
+        if (!(current >> c & 1u) || wanted >> c & 1u || baseline >> c & 1u) continue;
+        u = unlock_of(c);
+        if (!u) continue;
+        ix = loc_index(u->location);
+        if (ix >= 0 && g_state[ix] == RANDO_LOC_MISSING && !(g_char_found >> c & 1u)) {
+            g_char_found |= 1u << c;
+            wanted |= 1u << c;
+            g_scan_now = 1;
+            fprintf(stderr, "[RANDO] %s joined the crew in the game: the check \"%s\"\n", k_rando_char_names[c],
+                    k_rando_locations[ix].name);
+        }
+    }
+    if (wanted == current) { g_roster_last = current; g_roster_last_valid = 1; return; }
+    added = wanted & ~current;
+    removed = current & ~wanted;
+    MEM32(ROSTER) = wanted;
+    gm = MEM32(GAME_MGR_PTR);
+    if (added && in_ram(gm, 0x8000))
+        for (c = 0; c < 24; c++)
+            if (added >> c & 1u) MEM32(gm + VAR_BASE + 4u * (CHAR_VAR + (uint32_t)c)) = 0xFFFFFFFFu;
+    g_roster_last = wanted;
+    g_roster_last_valid = 1;
+    fprintf(stderr, "[RANDO] roster %06X -> %06X (added %06X, took out %06X)\n", current, wanted, added, removed);
+}
+
+/* ---- the soul counter (client.sync_soul_counter, mode "items") ----------------- */
+static void sync_soul_counter(void)
+{
+    uint32_t pos[8], want[8], filler[8] = {0};
+    int real = 0, n, k;
+    unsigned w;
+    for (k = 0; k < (int)RANDO_COUNTER_FILLERS; k++) filler[k_rando_counter_filler[k] >> 5] |= 1u << (k_rando_counter_filler[k] & 31);
+    for (w = 0; w < 8; w++) {
+        pos[w] = want[w] = MEM32(SOUL_POSSESS + 4u * w);
+        real += __builtin_popcount(pos[w] & ~filler[w]);
+    }
+    n = g_soul_items - real;
+    if (n < 0) n = 0;
+    if (n > (int)RANDO_COUNTER_FILLERS) {
+        n = (int)RANDO_COUNTER_FILLERS;
+        if (!g_counter_cap_told) { g_counter_cap_told = 1; fprintf(stderr, "[RANDO] the soul counter tops out at %d\n", real + n); }
+    }
+    for (k = 0; k < (int)RANDO_COUNTER_FILLERS; k++) {
+        unsigned b = k_rando_counter_filler[k];
+        if (k < n) want[b >> 5] |= 1u << (b & 31); else want[b >> 5] &= ~(1u << (b & 31));
+    }
+    for (w = 0; w < 8; w++)
+        if (want[w] != pos[w]) {
+            MEM32(SOUL_POSSESS + 4u * w) = want[w];
+            if (!g_counter_told) {
+                g_counter_told = 1;
+                fprintf(stderr, "[RANDO] the soul counter now follows the Graffiti Soul items (%d; %d picked up)\n",
+                        g_soul_items, real);
+            }
+        }
+}
+
+/* ---- checks ------------------------------------------------------------------- */
+static int soul_number(int64_t location)
+{
+    size_t k;
+    for (k = 0; k < RANDO_SOUL_CHECKS; k++)
+        if (k_rando_soul_checks[k].location == location) return k_rando_soul_checks[k].bit + 1;
+    return 0;
+}
+
+static int is_tag(int64_t location)
+{
+    size_t k;
+    for (k = 0; k < RANDO_TAGS; k++)
+        if (k_rando_tags[k].location == location) return 1;
+    return 0;
+}
+
+static void report(const int *found, int n)
+{
+    static int64_t send[RANDO_LOCATIONS];
+    uint16_t open_areas = g_area_items | (g_info.start_area >= 0 ? (uint16_t)(1u << g_info.start_area) : 0);
+    int i, count = 0, told = 0, more = 0;
+    for (i = 0; i < n; i++) {
+        int ix = found[i];
+        const RandoLocation *l = &k_rando_locations[ix];
+        uint16_t locked = l->needs & (uint16_t)~open_areas;
+        if (!loc_open(ix)) continue;
+        if (locked) {
+            if (!g_held[ix]) {
+                int a, soul = soul_number(l->location);
+                g_held[ix] = 1;
+                for (a = 0; a < RANDO_AREA_COUNT && !(locked >> a & 1u); a++) { }
+                fprintf(stderr, "[RANDO] holding \"%s\" until the %s Unlock\n", l->name, k_rando_area_names[a]);
+                if (!g_burst && soul) {
+                    notice("Graffiti Soul %d: held until %s Unlock", soul, k_rando_area_names[a]);
+                    g_held_told |= (uint16_t)(1u << a);
+                } else if (!(g_held_told >> a & 1u)) {
+                    notice("Checks held until %s Unlock", k_rando_area_names[a]);
+                    g_held_told |= (uint16_t)(1u << a);
+                }
+            }
+            continue;
+        }
+        send[count++] = l->location;
+        g_sent[ix] = 1;
+        fprintf(stderr, "[RANDO] check: %s\n", l->name);
+        if (!g_burst && !is_tag(l->location)) {
+            int soul = soul_number(l->location);
+            if (told >= 3) more++;
+            else if (soul) { notice("Graffiti Soul %d: check sent", soul); told++; }
+            else { notice("Check: %s", l->name); told++; }
+        }
+    }
+    if (more) notice("And %d more checks", more);
+    if (count) {
+        rando_ap_send(send, count);
+        if (g_burst) notice("Sent %d check%s this save has", count, count == 1 ? "" : "S");
+    }
+}
+
+/* ---- Mystery Tapes with tape items (client.sync_tapes) ----------------------------------------------------- */
+static void set_bit(uint32_t base, unsigned i, int v)
+{
+    uint32_t a = base + 4u * (i >> 5), m = 1u << (i & 31u);
+    MEM32(a) = v ? MEM32(a) | m : MEM32(a) & ~m;
+}
+
+/* An area's tape flag N and its five Street Challenge open flags (32 + 5N ..) follow the area's tape ITEM: the pause
+ * menu shows the tape and its challenges, and they can be played, only with the item. The level's tape carries 13 + N
+ * (rando_talk.c), so its pickup records itself in flag 13 + N and opens nothing. A tape the server already has (an earlier
+ * session, a game over) gets 13 + N again. A pickup of a tape that still carried N (its mission read before the
+ * numbering was on) is recorded and its challenges shut until the item comes. */
+static void sync_tapes(void)
+{
+    size_t k;
+    if (!g_info.tape_items) return;
+    for (k = 0; k < RANDO_TAPES; k++) {
+        const RandoTape *t = &k_rando_tapes[k];
+        unsigned n = t->flag, picked = RANDO_TAPE_PICKED_BASE + n, f, opened = 0;
+        int ix = loc_index(t->location), have = g_tape_items >> t->area & 1u;
+        if (!bit_of(RIDDLE_TAPE_FLAGS, picked) && ix >= 0 && (g_state[ix] == RANDO_LOC_CHECKED || g_sent[ix] || g_own[ix])) {
+            set_bit(RIDDLE_TAPE_FLAGS, picked, 1);
+            fprintf(stderr, "[RANDO] %s Mystery Tape: picked up in this seed's game, marked again\n", k_rando_area_names[t->area]);
+        }
+        for (f = 0; f < 5; f++) opened += (unsigned)bit_of(RIDDLE_TAPE_FLAGS, 32u + 5u * n + f);
+        if (have) {
+            if (opened != 5) for (f = 0; f < 5; f++) set_bit(RIDDLE_TAPE_FLAGS, 32u + 5u * n + f, 1);
+            if (!bit_of(RIDDLE_TAPE_FLAGS, n)) set_bit(RIDDLE_TAPE_FLAGS, n, 1);
+        } else {
+            int tape_on = bit_of(RIDDLE_TAPE_FLAGS, n);
+            if (tape_on && opened == 5 && !bit_of(RIDDLE_TAPE_FLAGS, picked)) {   /* the old-numbered pickup's own mark */
+                set_bit(RIDDLE_TAPE_FLAGS, picked, 1);
+                fprintf(stderr, "[RANDO] %s Mystery Tape picked up (game's numbering): recorded\n", k_rando_area_names[t->area]);
+            }
+            if (tape_on) set_bit(RIDDLE_TAPE_FLAGS, n, 0);
+            if (opened) {
+                static uint16_t told;
+                for (f = 0; f < 5; f++) set_bit(RIDDLE_TAPE_FLAGS, 32u + 5u * n + f, 0);
+                if (!(told >> t->area & 1u)) {
+                    told |= (uint16_t)(1u << t->area);
+                    notice("%s Street Challenges wait for its Mystery Tape item", k_rando_area_names[t->area]);
+                }
+            }
+        }
+    }
+}
+
+/* ---- progress a save lacks (client.restore_progress, game.restore_progress / restore_tags) ------------------ */
+/* Puts back what this seed's game showed done but the loaded save lacks (a game over sends the player to the main menu
+ * without saving; a New Game): Graffiti Souls (Get, Possess; a Street Challenge's soul with its Appear bit and its
+ * cleared mark), rival wins, Jet ranks and tag spots (not the loaded area's: the game copies its live spots over the
+ * record; an area's one-time reset flag too, so its first load does not un-spray them). Mystery Tapes come back
+ * through sync_tapes. Only in the free-skate chapter (chapter number 9) and outside Corn's talks. */
+static void restore(const int *found, int n)
+{
+    static uint8_t have[RANDO_LOCATIONS];
+    int i, souls = 0, marks = 0, rivals = 0, jets = 0, tags = 0, loaded = -1;
+    size_t k;
+    int64_t stage = current_stage();
+    char text[120];
+    memset(have, 0, sizeof have);
+    for (i = 0; i < n; i++) have[found[i]] = 1;
+    for (k = 0; k < RANDO_TAG_STAGES; k++)
+        if (stage >= 0 && k_rando_tag_stages[k].stage == (uint32_t)stage) loaded = k_rando_tag_stages[k].record_area;
+    for (k = 0; k < RANDO_LOCATIONS; k++) {
+        unsigned r = g_row[k];
+        if (!g_own[k] || have[k]) continue;
+        switch (g_kind[k]) {
+        case K_SOUL: {
+            unsigned bit = k_rando_soul_checks[r].bit;
+            size_t c;
+            set_bit(SOUL_GET, bit, 1);
+            set_bit(SOUL_POSSESS, bit, 1);
+            souls++;
+            for (c = 0; c < RANDO_CHALLENGE_MARKS; c++)
+                if (k_rando_challenge_marks[c].soul == bit) {
+                    set_bit(SOUL_APPEAR, bit, 1);
+                    set_bit(RIDDLE_TAPE_FLAGS, k_rando_challenge_marks[c].mark, 1);
+                    marks++;
+                }
+            break;
+        }
+        case K_RIVAL:
+            set_bit(GLOBAL_FLAGS, k_rando_rivals[r].flag, 1);
+            rivals++;
+            break;
+        case K_JET: {
+            uint8_t rank = MEM8(JET_RECORDS + k_rando_jets[r].offset);
+            if (rank < RANDO_JET_RANK || rank > RANDO_JET_RANK_MAX) MEM8(JET_RECORDS + k_rando_jets[r].offset) = RANDO_JET_RANK;
+            jets++;
+            break;
+        }
+        case K_TAG: {
+            const RandoTag *t = &k_rando_tags[r];
+            uint32_t s2, a = TAG_RECORD + 8u * (t->record_area * TAG_SLOTS + t->slot), state, written = 0;
+            uint32_t parts = t->parts < 10 ? t->parts : 10;
+            if (t->record_area == loaded) break;                  /* the loaded area: once the player has left it */
+            for (s2 = 0; s2 < TAG_SLOTS * 2 && !written; s2++)
+                if (MEM32(TAG_RECORD + 8u * t->record_area * TAG_SLOTS + 4u * s2)) written = 1;
+            if (!written) break;                                  /* an area record never written */
+            state = MEM32(a);
+            if (!tag_done(state, t->parts)) MEM32(a) = state & ~((1u << (3u * parts)) - 1u);
+            tags++;
+            {
+                size_t g;
+                for (g = 0; g < RANDO_TAG_RESETS; g++)
+                    if (k_rando_tag_resets[g].record_area == t->record_area
+                        && (k_rando_tag_resets[g].slots[t->slot >> 5] >> (t->slot & 31u) & 1u))
+                        set_bit(GLOBAL_FLAGS, k_rando_tag_resets[g].flag, 1);
+            }
+            break;
+        }
+        default: break;
+        }
+    }
+    souls -= marks;
+    if (!(souls || marks || rivals || jets || tags)) return;
+    {
+        const char *what[5] = { souls ? "souls" : NULL, marks ? "challenges" : NULL, rivals ? "rival wins" : NULL,
+                                jets ? "Jet ranks" : NULL, tags ? "tags" : NULL };
+        size_t len = (size_t)snprintf(text, sizeof text, "Put back what this save was missing:");
+        int w, first = 1;
+        for (w = 0; w < 5; w++)
+            if (what[w] && len < sizeof text) {
+                len += (size_t)snprintf(text + len, sizeof text - len, "%s %s", first ? "" : ",", what[w]);
+                first = 0;
+            }
+    }
+    notice("%s", text);
+    fprintf(stderr, "[RANDO] put back: %d souls, %d challenges, %d rival wins, %d Jet ranks, %d tags\n", souls, marks,
+            rivals, jets, tags);
+}
+
+void rando_checks_soul_picked(uint32_t soul)
+{
+    int64_t loc = 0;
+    size_t k;
+    for (k = 0; k < RANDO_SOUL_CHECKS; k++)
+        if (k_rando_soul_checks[k].bit == soul) loc = k_rando_soul_checks[k].location;
+    g_scan_now = 1;
+    if (!loc) notice("Graffiti Soul %u (not a check)", soul + 1);
+    else if (rando_ap_status() != RANDO_AP_IN || !g_live_ready) notice("Graffiti Soul %u: check sent when connected", soul + 1);
+    /* connected: the scan sends it (or holds it) and says so */
+}
+
+/* Items this slot found for other players: "You sent X to Y", at most SENT_BURST in SENT_WINDOW_MS. The rest are
+ * counted and told in one line when the window ends (a release or a big batch of checks sends many at once). */
+#define SENT_BURST     3
+#define SENT_WINDOW_MS 2000u
+static void sent_notices(uint32_t now)
+{
+    static uint32_t window;     /* when the current window began */
+    static int shown, more;     /* told in it / still to be counted in its last line */
+    char item[96], player[64];
+    int got, dropped, flags = 0;
+    if ((shown || more) && now - window >= SENT_WINDOW_MS) {
+        if (more) notice("And %d more item%s sent to other players", more, more == 1 ? "" : "s");
+        shown = more = 0;
+    }
+    for (;;) {
+        got = rando_ap_next_sent(item, sizeof item, player, sizeof player, &flags, &dropped);
+        if (!got && !dropped) break;
+        if (!shown && !more) window = now;
+        more += dropped;
+        if (!got) break;
+        if (shown < SENT_BURST) { notice("You sent %s%s%s to %s", rando_item_color(flags), item, RANDO_COLOR_END, player); shown++; }
+        else more++;
+    }
+}
+
+void rando_checks_frame(int connected)
+{
+    static int found[RANDO_LOCATIONS + 64];
+    uint32_t now = now_ms();
+    int n;
+    tables_init();
+    if (g_frame_more) notice("And %d more items", g_frame_more);
+    sent_notices(now);
+    g_frame_notices = g_frame_more = 0;
+    g_live_ready = 0;
+    if (connected) take_info();
+    if (__atomic_exchange_n(&g_use_save, 0, __ATOMIC_ACQ_REL)) {
+        if (g_live_ready) use_save(); else notice("Connect to Archipelago first");
+    }
+    if (!g_live_ready) { progress_save(); return; }
+    if (!g_scan_now && now - g_last_scan < SCAN_MS) return;
+    g_scan_now = 0;
+    g_last_scan = now;
+    rando_ap_location_states(g_loc_ids, g_state, (int)RANDO_LOCATIONS);
+    if (!game_loaded()) { progress_save(); return; }   /* title screen, loading a save */
+    n = find_checks(found);
+    check_save(found, n);
+    if (g_save != SAVE_OK) { progress_save(); return; }
+    if (now - g_connected_at >= SETTLE_MS) {
+        sync_roster(current_stage());
+        if (g_char_found) n = find_checks(found);   /* a character the game just unlocked */
+        sync_soul_counter();
+        apply_refills(player_object());
+        {   /* this seed's own record: what the game showed done */
+            int i;
+            for (i = 0; i < n; i++)
+                if (!g_own[found[i]] && g_kind[found[i]] != K_OTHER) { g_own[found[i]] = 1; g_progress_dirty = 1; }
+        }
+        sync_tapes();
+        if (now - g_restore_at >= RESTORE_MS) {
+            g_restore_at = now;
+            if (MEM32(CHAPTER_NUMBER) == 9 && !rando_flow_busy()) {
+                restore(found, n);
+                n = find_checks(found);
+            }
+        }
+        report(found, n);
+        corn_status();
+        g_burst = 0;
+    }
+    progress_save();
+}
