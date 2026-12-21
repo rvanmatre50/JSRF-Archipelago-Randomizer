@@ -1,0 +1,183 @@
+{
+  "version": 1,
+  "about": "How the JSRF options look in the Archipelago Launcher's Options Creator, the YAML template and the website: panels (groups) in order, the options in each panel in order, and each option's name, tooltip (description), default, choice names and whether it is shown. Options in a group named \"Game Options\" join Archipelago's own first panel. Edit with the JSRF Options Creator layout page; options.py reads this file.",
+  "groups": [
+    {
+      "name": "Game Options",
+      "options": [
+        "goal",
+        "death_link"
+      ]
+    },
+    {
+      "name": "Goal Options",
+      "options": []
+    },
+    {
+      "name": "Goal",
+      "options": [
+        "souls_required_percent",
+        "souls_in_pool",
+        "tags_needed_percent",
+        "challenges_needed",
+        "jet_ranks_needed"
+      ]
+    },
+    {
+      "name": "Starting Out",
+      "options": [
+        "starting_area",
+        "starting_character"
+      ]
+    },
+    {
+      "name": "Checks",
+      "options": [
+        "include_tags",
+        "include_mystery_tapes",
+        "include_street_challenges",
+        "include_rival_battles",
+        "include_jet_ranks",
+        "character_unlocks"
+      ]
+    },
+    {
+      "name": "Multiworld",
+      "options": []
+    }
+  ],
+  "options": {
+    "goal": {
+      "display_name": "Goal",
+      "description": "How you finish.\n\n**Defeat Gouji:** beat the final boss in Gouji's Tower. The Tower's\nrequirements are the options below.\n\n**Jet Ranks:** earn a Jet rank on Test Runs (Jet Ranks Needed). As in\nthe normal game, Roboy in the Garage offers an area's Test Runs once\nyou have every Graffiti Soul there, Street Challenges included.\nExperimental: not play-tested yet.",
+      "shown": true,
+      "default": "defeat_gouji",
+      "choice_names": {
+        "defeat_gouji": "Defeat Gouji",
+        "jet_ranks": "Jet Ranks"
+      }
+    },
+    "jet_ranks_needed": {
+      "display_name": "Jet Ranks Needed",
+      "description": "Jet Ranks goal only: how many of the 39 Test Runs you need a Jet rank\non (3 per area: Jet Graffiti, Jet Tech, and Jet Dash or Jet Flag).\n39 means every one.",
+      "shown": true,
+      "default": 39
+    },
+    "souls_required_percent": {
+      "display_name": "Tower: Graffiti Souls Needed (%)",
+      "description": "Gouji's Tower always needs the Gouji's Tower Unlock item. This option\nand the Tag Spots and Street Challenges ones below stack more on top\nof it: each one you turn on makes the road to the boss longer.\n\nThis one: the percent of your Graffiti Soul items (below) you need.\nRounded up: 150 items at 50% means 75.\n\n**0:** no souls needed, and no Graffiti Soul items are added.",
+      "shown": true,
+      "default": 50
+    },
+    "souls_in_pool": {
+      "display_name": "Graffiti Soul Items",
+      "description": "How many Graffiti Soul items are shuffled into the multiworld (1-300).\nThey are items, separate from the 105 souls you find in the levels, so\nwith graffiti tags on you can add more than 105 in place of some filler.\nIf there are not enough free slots, this is lowered (with a warning).\nNot used when Graffiti Souls Needed is 0.",
+      "shown": true,
+      "default": 150
+    },
+    "tags_needed_percent": {
+      "display_name": "Tower: Tag Spots Needed (%)",
+      "description": "Adds a requirement to Gouji's Tower: spray this percent of the city's\n573 graffiti tag spots (every piece of a spot). Any spot counts, check\nor not. Rounded up: 50% is 287 spots. Each area holds 26 to 65 (99th\nStreet 66, with the Expo Stadium's spot), so a high share needs most\nof the Unlock items.\n\n**0** (the default): not needed.",
+      "shown": true,
+      "default": 0
+    },
+    "challenges_needed": {
+      "display_name": "Tower: Street Challenges Needed",
+      "description": "Adds a requirement to Gouji's Tower: clear this many of the 65\nStreet Challenges (5 per area). With Mystery Tapes on, an area's\nchallenges open with its Mystery Tape item.\n\n**0** (the default): not needed.",
+      "shown": true,
+      "default": 0
+    },
+    "starting_area": {
+      "display_name": "Starting Area",
+      "description": "Which Garage area is unlocked when you start. Corn tells you which one\nwhen you start your New Game. The other areas arrive as Unlock items.\nTick Random? to have one of the four picked for you.",
+      "shown": true,
+      "default": "dogenzaka_hill",
+      "choice_names": {
+        "dogenzaka_hill": "Dogenzaka Hill",
+        "shibuya_terminal": "Shibuya Terminal",
+        "rokkaku_dai_heights": "Rokkaku-dai Heights",
+        "99th_street": "99th Street"
+      }
+    },
+    "starting_character": {
+      "display_name": "Starting Character",
+      "description": "Who you start as. Every other character arrives as an item.\n\n**Classic:** Corn, Gum and Yoyo, like a normal New Game.\n\nOr pick any character by name. Tick **Random?** to have one character\npicked at random (never Classic).",
+      "shown": true,
+      "default": "beat",
+      "choice_names": {
+        "beat": "Beat",
+        "corn": "Corn",
+        "gum": "Gum",
+        "combo": "Combo",
+        "rhyth": "Rhyth",
+        "soda": "Soda",
+        "yoyo": "Yoyo",
+        "nt_3000": "NT-3000",
+        "garam": "Garam",
+        "boogie": "Boogie",
+        "cube": "Cube",
+        "love_shockers": "Love Shockers",
+        "poison_jam": "Poison Jam",
+        "noise_tanks": "Noise Tanks",
+        "immortals": "Immortals",
+        "doom_riders": "Doom Riders",
+        "rapid_99": "Rapid 99",
+        "pots": "Pots",
+        "gouji": "Gouji",
+        "roboy": "Roboy",
+        "clutch": "Clutch",
+        "jazz": "Jazz",
+        "a_ku_mu": "A.KU.MU",
+        "zero_beat": "Zero Beat",
+        "classic": "Classic (Corn, Gum, Yoyo)"
+      }
+    },
+    "include_tags": {
+      "display_name": "Include Graffiti Tags",
+      "description": "Every graffiti tag spot in the 13 areas and The Future Site of Rokkaku\nExpo Stadium becomes a check: 573 in all, save point tags included.\nA spot counts once all of its pieces are sprayed. Makes the seed a lot\nlonger.",
+      "shown": true,
+      "default": true
+    },
+    "include_mystery_tapes": {
+      "display_name": "Include Mystery Tapes",
+      "description": "Each area's Mystery Tape becomes a check (13), and 13 Mystery Tape items\nare added. An area's Street Challenges only open once you receive its\nMystery Tape item, your starting area's included.",
+      "shown": true,
+      "default": true
+    },
+    "include_street_challenges": {
+      "display_name": "Include Street Challenges",
+      "description": "The 65 Graffiti Souls earned from Street Challenges become checks.\nEach one counts when you pick up its soul.",
+      "shown": true,
+      "default": true
+    },
+    "include_rival_battles": {
+      "display_name": "Include Rival Gang Battles",
+      "description": "Beating the Doom Riders (Dogenzaka Hill), the Love Shockers\n(Hikage Street) and the Immortals (99th Street) become checks (3).",
+      "shown": true,
+      "default": true
+    },
+    "include_jet_ranks": {
+      "display_name": "Include Jet Ranks",
+      "description": "Each Test Run you finish with a Jet rank becomes a check (39: Jet\nGraffiti and Jet Tech in every area, plus Jet Dash or Jet Flag). As in\nthe normal game, Roboy in the Garage offers an area's Test Runs once you\nhave every Graffiti Soul there, Street Challenges included.",
+      "shown": true,
+      "default": true
+    },
+    "character_unlocks": {
+      "display_name": "Character Unlock Checks",
+      "description": "Which character unlocks are checks. Characters are always items.\n\n**Recruits:** beating Rhyth, Boogie, Cube, Jazz and Soda in their\nchallenges (5 checks).\n\n**All:** also the characters the game gives for a Jet rank on all of an\narea's Test Runs (12 more; Poison Jam needs both sewage areas).\n\n**Off:** none.",
+      "shown": true,
+      "default": "recruits",
+      "choice_names": {
+        "off": "Off",
+        "recruits": "Recruits",
+        "all": "All"
+      }
+    },
+    "death_link": {
+      "display_name": "Death Link",
+      "description": "Your deaths trigger everyone else to die too. Try not to make them angry.",
+      "shown": true,
+      "default": false
+    }
+  }
+}

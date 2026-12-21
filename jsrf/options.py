@@ -1,12 +1,26 @@
+import json
+import logging
+import os
 import random
-from dataclasses import dataclass
-from typing import Dict
+from dataclasses import make_dataclass
+from typing import Any, Dict, List, Tuple, Type
 
-from Options import Choice, DeathLink, DefaultOnToggle, OptionGroup, PerGameCommonOptions, Range, Toggle
+from Options import (Choice, DeathLink, DefaultOnToggle, Option, OptionGroup, PerGameCommonOptions, Range, Toggle,
+                     Visibility)
 
-# Docstrings are what players read: the hover tooltip in the Launcher's Options Creator, the comments in the YAML
-# template, and the options page on the website. Keep them player-facing, lines under ~76 characters (the tooltip does not
-# wrap), and put a blank line between the descriptions of a choice's values.
+# What players see of the options lives in options_layout.json, next to this file: the Options Creator's panels and
+# their order, the options in each panel in order, and each option's name, tooltip, default, choice names and whether
+# it is shown. The same names and tooltips go into the YAML template and the website. Edit that file (the JSRF Options
+# Creator layout page writes it); the classes below only say what each option is and which values it takes.
+#
+# Tooltips: lines under ~76 characters (the Options Creator's tooltip does not wrap), a blank line between the
+# descriptions of a choice's values, **bold** and *italic* work.
+
+LAYOUT_FILE = "options_layout.json"
+GAME_OPTIONS = "Game Options"           # Archipelago's own first panel (Progression Balancing, Accessibility)
+TOOLTIP_WIDTH = 76
+
+logger = logging.getLogger("JSRF")
 
 
 class NamedChoice(Choice):
@@ -21,63 +35,30 @@ class NamedChoice(Choice):
 
 
 class SoulsRequiredPercent(Range):
-    """Gouji's Tower always needs the Gouji's Tower Unlock item. This option
-    and the Tag Spots and Street Challenges ones below stack more on top
-    of it: each one you turn on makes the road to the boss longer.
-
-    This one: the percent of your Graffiti Soul items (below) you need.
-    Rounded up: 70 items at 70% means 49.
-
-    **0:** no souls needed, and no Graffiti Soul items are added."""
-    display_name = "Tower: Graffiti Souls Needed (%)"
     range_start = 0
     range_end = 100
     default = 70
 
 
 class SoulsInPool(Range):
-    """How many Graffiti Soul items are shuffled into the multiworld (1-300).
-    They are items, separate from the 105 souls you find in the levels, so
-    with graffiti tags on you can add more than 105 in place of some filler.
-    If there are not enough free slots, this is lowered (with a warning).
-    Not used when Graffiti Souls Needed is 0."""
-    display_name = "Graffiti Soul Items"
     range_start = 1
     range_end = 300
     default = 70
 
 
 class TagsNeededPercent(Range):
-    """Adds a requirement to Gouji's Tower: spray this percent of the city's
-    573 graffiti tag spots (every piece of a spot). Any spot counts, check
-    or not. Rounded up: 50% is 287 spots. Each area holds 26 to 65 (99th
-    Street 66, with the Expo Stadium's spot), so a high share needs most
-    of the Unlock items.
-
-    **0** (the default): not needed."""
-    display_name = "Tower: Tag Spots Needed (%)"
     range_start = 0
     range_end = 100
     default = 0
 
 
 class ChallengesNeeded(Range):
-    """Adds a requirement to Gouji's Tower: clear this many of the 65
-    Street Challenges (5 per area). With Mystery Tapes on, an area's
-    challenges open with its Mystery Tape item.
-
-    **0** (the default): not needed."""
-    display_name = "Tower: Street Challenges Needed"
     range_start = 0
     range_end = 65
     default = 0
 
 
 class StartingArea(NamedChoice):
-    """Which Garage area is unlocked when you start. Corn tells you which one
-    when you start your New Game. The other areas arrive as Unlock items.
-    Tick Random? to have one of the four picked for you."""
-    display_name = "Starting Area"
     option_dogenzaka_hill = 0
     option_shibuya_terminal = 1
     option_rokkaku_dai_heights = 2
@@ -85,18 +66,9 @@ class StartingArea(NamedChoice):
     # A real default, not "random": with "random" the Options Creator kept writing random after Random? was unticked,
     # whatever the list showed (user, 2026-11-19 20:11). Its Random? button still writes "random".
     default = option_dogenzaka_hill
-    display_names = {"dogenzaka_hill": "Dogenzaka Hill", "shibuya_terminal": "Shibuya Terminal",
-                     "rokkaku_dai_heights": "Rokkaku-dai Heights", "99th_street": "99th Street"}
 
 
 class StartingCharacter(NamedChoice):
-    """Who you start as. Every other character arrives as an item.
-
-    **Classic:** Corn, Gum and Yoyo, like a normal New Game.
-
-    Or pick any character by name. Tick **Random?** to have one character
-    picked at random (never Classic)."""
-    display_name = "Starting Character"
     option_beat = 0
     option_corn = 1
     option_gum = 2
@@ -123,8 +95,6 @@ class StartingCharacter(NamedChoice):
     option_zero_beat = 23
     option_classic = 24
     default = option_beat             # not "random" (see StartingArea)
-    display_names = {"nt_3000": "NT-3000", "a_ku_mu": "A.KU.MU", "rapid_99": "Rapid 99",
-                     "classic": "Classic (Corn, Gum, Yoyo)"}
 
     @classmethod
     def from_text(cls, text: str) -> "StartingCharacter":
@@ -136,53 +106,26 @@ class StartingCharacter(NamedChoice):
 
 
 class IncludeTags(Toggle):
-    """Every graffiti tag spot in the 13 areas and The Future Site of Rokkaku
-    Expo Stadium becomes a check: 573 in all, save point tags included. A spot counts once all of its pieces are
-    sprayed. Makes the seed a lot longer."""
-    display_name = "Include Graffiti Tags"
+    pass
 
 
 class IncludeMysteryTapes(DefaultOnToggle):
-    """Each area's Mystery Tape becomes a check (13), and 13 Mystery Tape items
-    are added. An area's Street Challenges only open once you receive its
-    Mystery Tape item, your starting area's included."""
-    display_name = "Include Mystery Tapes"
+    pass
 
 
 class IncludeStreetChallenges(DefaultOnToggle):
-    """The 65 Graffiti Souls earned from Street Challenges become checks.
-    Each one counts when you pick up its soul."""
-    display_name = "Include Street Challenges"
+    pass
 
 
 class IncludeRivalBattles(DefaultOnToggle):
-    """Beating the Doom Riders (Dogenzaka Hill), the Love Shockers
-    (Hikage Street) and the Immortals (99th Street) become checks (3)."""
-    display_name = "Include Rival Gang Battles"
+    pass
 
 
 class JSRFDeathLink(DeathLink):
-    """When you go down, everyone else with Death Link goes down too, and
-    the other way round. You go down when your health runs out or when you
-    lose a rival gang battle (Doom Riders, Love Shockers, Immortals).
-
-    A death from someone else knocks you out the game's own way: game over
-    and back to the main menu. Continue or start a New Game: the client
-    puts back everything you had done in this seed. A death that comes in
-    while you are in the Garage waits until you skate into an area."""
+    pass
 
 
 class CharacterUnlocks(NamedChoice):
-    """Which character unlocks are checks. Characters are always items.
-
-    **Recruits:** beating Rhyth, Boogie, Cube, Jazz and Soda in their
-    challenges (5 checks).
-
-    **All:** also the characters the game gives for a Jet rank on all of an
-    area's Test Runs (12 more; Poison Jam needs both sewage areas).
-
-    **Off:** none."""
-    display_name = "Character Unlock Checks"
     option_off = 0
     option_recruits = 1
     option_all = 2
@@ -190,65 +133,205 @@ class CharacterUnlocks(NamedChoice):
 
 
 class IncludeJetRanks(DefaultOnToggle):
-    """Each Test Run you finish with a Jet rank becomes a check (39: Jet
-    Graffiti and Jet Tech in every area, plus Jet Dash or Jet Flag). As in
-    the normal game, Roboy in the Garage offers an area's Test Runs once you
-    have every Graffiti Soul there, Street Challenges included."""
-    display_name = "Include Jet Ranks"
+    pass
 
 
 class Goal(NamedChoice):
-    """How you finish.
-
-    **Defeat Gouji:** beat the final boss in Gouji's Tower. The Tower's
-    requirements are the options below.
-
-    **Jet Ranks:** earn a Jet rank on Test Runs (Jet Ranks Needed). As in
-    the normal game, Roboy in the Garage offers an area's Test Runs once
-    you have every Graffiti Soul there, Street Challenges included.
-    Experimental: not play-tested yet."""
-    display_name = "Goal"
     option_defeat_gouji = 0
     option_jet_ranks = 1
     default = 0
 
 
 class JetRanksNeeded(Range):
-    """Jet Ranks goal only: how many of the 39 Test Runs you need a Jet rank
-    on (3 per area: Jet Graffiti, Jet Tech, and Jet Dash or Jet Flag).
-    39 means every one."""
-    display_name = "Jet Ranks Needed"
     range_start = 1
     range_end = 39
     default = 39
 
 
-@dataclass
-class JSRFOptions(PerGameCommonOptions):
-    goal: Goal
-    jet_ranks_needed: JetRanksNeeded
-    souls_required_percent: SoulsRequiredPercent
-    souls_in_pool: SoulsInPool
-    tags_needed_percent: TagsNeededPercent
-    challenges_needed: ChallengesNeeded
-    starting_area: StartingArea
-    starting_character: StartingCharacter
-    include_tags: IncludeTags
-    include_mystery_tapes: IncludeMysteryTapes
-    include_street_challenges: IncludeStreetChallenges
-    include_rival_battles: IncludeRivalBattles
-    include_jet_ranks: IncludeJetRanks
-    character_unlocks: CharacterUnlocks
-    death_link: JSRFDeathLink
+# Every JSRF option by its YAML key, in the order used when the layout file is missing or leaves one out.
+OPTION_CLASSES: Dict[str, Type[Option]] = {
+    "goal": Goal,
+    "jet_ranks_needed": JetRanksNeeded,
+    "souls_required_percent": SoulsRequiredPercent,
+    "souls_in_pool": SoulsInPool,
+    "tags_needed_percent": TagsNeededPercent,
+    "challenges_needed": ChallengesNeeded,
+    "starting_area": StartingArea,
+    "starting_character": StartingCharacter,
+    "include_tags": IncludeTags,
+    "include_mystery_tapes": IncludeMysteryTapes,
+    "include_street_challenges": IncludeStreetChallenges,
+    "include_rival_battles": IncludeRivalBattles,
+    "include_jet_ranks": IncludeJetRanks,
+    "character_unlocks": CharacterUnlocks,
+    "death_link": JSRFDeathLink,
+}
 
 
-# Panels in the Options Creator and sections on the website / YAML template (Archipelago's own "Game Options" with
-# Progression Balancing and Accessibility comes first, "Item & Location Options" last).
-OPTION_GROUPS = [
-    OptionGroup("Goal", [Goal, JetRanksNeeded]),
-    OptionGroup("Gouji's Tower", [SoulsRequiredPercent, SoulsInPool, TagsNeededPercent, ChallengesNeeded]),
-    OptionGroup("Starting Out", [StartingArea, StartingCharacter]),
-    OptionGroup("Checks", [IncludeTags, IncludeMysteryTapes, IncludeStreetChallenges, IncludeRivalBattles,
-                           IncludeJetRanks, CharacterUnlocks]),
-    OptionGroup("Multiworld", [JSRFDeathLink]),
-]
+def choice_values(cls: Type[Option]) -> Dict[str, int]:
+    """A Choice's values by YAML key, without aliases (Archipelago's own table when there is one)."""
+    lookup = getattr(cls, "name_lookup", None)
+    if isinstance(lookup, dict) and lookup:
+        return {key: value for value, key in lookup.items()}
+    return {name[7:]: value for name, value in vars(cls).items() if name.startswith("option_")}
+
+
+def option_kind(cls: Type[Option]) -> str:
+    if issubclass(cls, Choice):
+        return "choice"
+    if issubclass(cls, Range):
+        return "range"
+    if issubclass(cls, Toggle):
+        return "toggle"
+    return "other"
+
+
+def read_layout_text() -> str:
+    """options_layout.json from beside this file, in a folder or inside the .apworld (the zip's loader reads it)."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), LAYOUT_FILE)
+    loader = globals().get("__loader__")
+    if loader is not None and hasattr(loader, "get_data"):
+        try:
+            return loader.get_data(path).decode("utf-8")
+        except (OSError, AttributeError):
+            pass
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def check_layout(layout: Any) -> Tuple[List[Tuple[str, List[str]]], Dict[str, Dict[str, Any]], List[str]]:
+    """The layout as (panels, settings by option, problems). Panels list every option once, in order; an option the
+    layout leaves out is added to Game Options. A setting that does not fit its option is dropped, with a problem."""
+    problems: List[str] = []
+    if not isinstance(layout, dict):
+        return [(GAME_OPTIONS, list(OPTION_CLASSES))], {}, ["the layout is not a JSON object"]
+    panels: List[Tuple[str, List[str]]] = []
+    seen = set()
+    for group in layout.get("groups") or []:
+        name = str(group.get("name", "")).strip() if isinstance(group, dict) else ""
+        if not name:
+            problems.append("a group without a name was left out")
+            continue
+        if name.title() in (GAME_OPTIONS, "Item & Location Options") and name != name.title():
+            name = name.title()
+        if name == "Item & Location Options":
+            problems.append("\"Item & Location Options\" is Archipelago's own group; it was left out")
+            continue
+        keys = []
+        for key in group.get("options") or []:
+            if key not in OPTION_CLASSES:
+                problems.append("unknown option %r in group %r" % (key, name))
+            elif key in seen:
+                problems.append("option %r is in more than one group" % key)
+            else:
+                seen.add(key)
+                keys.append(key)
+        if any(n == name for n, _ in panels):
+            next(k for n, k in panels if n == name).extend(keys)
+        elif keys or name == GAME_OPTIONS:
+            panels.append((name, keys))
+    missing = [key for key in OPTION_CLASSES if key not in seen]
+    if missing:
+        problems.append("not in any group, added to %s: %s" % (GAME_OPTIONS, ", ".join(missing)))
+        if any(n == GAME_OPTIONS for n, _ in panels):
+            next(k for n, k in panels if n == GAME_OPTIONS).extend(missing)
+        else:
+            panels.insert(0, (GAME_OPTIONS, missing))
+
+    settings: Dict[str, Dict[str, Any]] = {}
+    given = layout.get("options") or {}
+    for key, cls in OPTION_CLASSES.items():
+        entry = given.get(key) if isinstance(given, dict) else None
+        if not isinstance(entry, dict):
+            problems.append("no settings for %r" % key)
+            continue
+        out: Dict[str, Any] = {}
+        name = entry.get("display_name")
+        if isinstance(name, str) and name.strip():
+            out["display_name"] = name.strip()
+        else:
+            problems.append("%r has no name" % key)
+        text = entry.get("description")
+        if isinstance(text, str) and text.strip():
+            out["description"] = text.strip("\n")
+            for line in text.split("\n"):
+                if len(line) > TOOLTIP_WIDTH:
+                    problems.append("%r: tooltip line longer than %d characters: %r" % (key, TOOLTIP_WIDTH, line))
+        else:
+            problems.append("%r has no description" % key)
+        if "shown" in entry:
+            out["shown"] = bool(entry["shown"])
+        kind = option_kind(cls)
+        default = entry.get("default")
+        if default is not None:
+            if kind == "choice" and default in choice_values(cls):
+                out["default"] = choice_values(cls)[default]
+            elif kind == "range" and isinstance(default, int) and not isinstance(default, bool) \
+                    and cls.range_start <= default <= cls.range_end:
+                out["default"] = default
+            elif kind == "toggle" and isinstance(default, bool):
+                out["default"] = int(default)
+            else:
+                problems.append("%r: default %r does not fit" % (key, default))
+        names = entry.get("choice_names")
+        if kind == "choice" and isinstance(names, dict):
+            values = choice_values(cls)
+            good = {k: v.strip() for k, v in names.items() if k in values and isinstance(v, str) and v.strip()}
+            if len(good) != len(names):
+                problems.append("%r: some choice names do not fit" % key)
+            out["choice_names"] = good
+        settings[key] = out
+    return panels, settings, problems
+
+
+def apply_layout(settings: Dict[str, Dict[str, Any]]) -> None:
+    for key, out in settings.items():
+        cls = OPTION_CLASSES[key]
+        if "display_name" in out:
+            cls.display_name = out["display_name"]
+        if "description" in out:
+            cls.__doc__ = out["description"]
+        if "default" in out:
+            cls.default = out["default"]
+        if "choice_names" in out:
+            cls.display_names = dict(out["choice_names"])
+        if out.get("shown") is False:
+            cls.visibility = Visibility.all & ~Visibility.simple_ui
+        elif "visibility" in vars(cls):
+            del cls.visibility
+
+
+def load_layout() -> Tuple[List[Tuple[str, List[str]]], List[str]]:
+    try:
+        layout = json.loads(read_layout_text())
+    except (OSError, ValueError) as e:
+        layout = None
+        problem = "%s could not be read (%s)" % (LAYOUT_FILE, e)
+    else:
+        problem = None
+    panels, settings, problems = check_layout(layout if layout is not None else {"groups": [], "options": {}})
+    if problem:
+        problems.insert(0, problem)
+    apply_layout(settings)
+    for cls_key, cls in OPTION_CLASSES.items():            # never leave an option without a name or a tooltip
+        if not getattr(cls, "display_name", None) or getattr(cls, "display_name", None) == cls.__name__:
+            cls.display_name = cls_key.replace("_", " ").title()
+        if not cls.__doc__:
+            cls.__doc__ = cls.display_name
+    for p in problems:
+        logger.warning("JSRF options layout: %s" % p)
+    return panels, problems
+
+
+LAYOUT_PANELS, LAYOUT_PROBLEMS = load_layout()
+
+# The options dataclass is built in layout order: the Options Creator lists the options of a panel in this order.
+JSRFOptions = make_dataclass("JSRFOptions", [(key, OPTION_CLASSES[key]) for _, keys in LAYOUT_PANELS for key in keys],
+                             bases=(PerGameCommonOptions,))
+JSRFOptions.__module__ = __name__
+
+# Panels in the Options Creator and sections on the website / YAML template. Archipelago's own "Game Options" (with
+# Progression Balancing and Accessibility, plus any option the layout puts there) comes first, "Item & Location
+# Options" last.
+OPTION_GROUPS = [OptionGroup(name, [OPTION_CLASSES[key] for key in keys])
+                 for name, keys in LAYOUT_PANELS if name != GAME_OPTIONS and keys]
