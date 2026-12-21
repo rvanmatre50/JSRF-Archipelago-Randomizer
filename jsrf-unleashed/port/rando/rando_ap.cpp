@@ -208,6 +208,12 @@ extern "C" int rando_ap_init(const char *data_dir)
     AP_RegisterSlotDataIntCallback("challenges_needed", [](int v) { std::lock_guard<std::mutex> lock(g_mu); g_pending.challenges_needed = v; });
     AP_RegisterSlotDataIntCallback("jets_needed", [](int v) { std::lock_guard<std::mutex> lock(g_mu); g_pending.jets_needed = v; });
     AP_RegisterSlotDataIntCallback("death_link", [](int v) { std::lock_guard<std::mutex> lock(g_mu); g_pending.death_link = v; });
+    AP_RegisterSlotDataRawCallback("release", [](std::string v) {    /* JSON text: "1.0a" with its quotes */
+        std::string r;
+        for (char c : v) if (c != '"' && c != ' ' && c != '\n' && c != '\r') r += c;
+        std::lock_guard<std::mutex> lock(g_mu);
+        snprintf(g_pending.release, sizeof g_pending.release, "%s", r.c_str());
+    });
     /* Death Link: APCpp turns it on from the slot data's death_link (it adds the DeathLink tag itself). */
     AP_SetDeathLinkSupported(true);
     AP_SetDeathLinkRecvCallback([](std::string source, std::string cause) {
@@ -218,7 +224,7 @@ extern "C" int rando_ap_init(const char *data_dir)
     });
     /* The rest is not used here yet; known so APCpp does not warn. */
     for (const char *key : {"include_jet_ranks", "include_mystery_tapes", "include_rival_battles",
-                            "include_street_challenges", "release", "souls_in_pool"})
+                            "include_street_challenges", "souls_in_pool"})
         AP_RegisterSlotDataRawCallback(key, [](std::string) {});
     AP_Start();
     fprintf(stderr, "[RANDO] connecting to Archipelago at %s as %s\n", g_server.c_str(), g_slot.c_str());

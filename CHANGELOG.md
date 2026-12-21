@@ -2,8 +2,9 @@
 
 ## Built-in client for JSRF Unleashed, alpha 1 (0.6.11-ap1), 2026-12-20
 
-New folder `jsrf-unleashed/`: the client built into JSRF Unleashed 0.6.11, as source to build the engine with (see its
-README). For seeds from the apworld v1.0a.
+A Windows download, `JSRF-Unleashed-Archipelago-0.6.11-ap1-windows-x86_64.zip`: JSRF Unleashed 0.6.11 with the client
+built in. Unzip, point it at your game, connect. Its source is in the new folder `jsrf-unleashed/` (see its README). For
+seeds from the apworld v1.0a.
 
 - Connect from the game's own Archipelago menu (Connect, Disconnect, Use This Save). No client runs beside the game.
 - The external client's checks, items, held checks, Corn's talks and Tower question, Test Runs, Mystery Tape items,
@@ -11,6 +12,8 @@ README). For seeds from the apworld v1.0a.
 - Notices drawn into the game's picture, so they show in full screen. They use the game's own lettering, with item names
   in the Archipelago Text Client's colours, and also show the items you send to other players. Starting items and items
   given by the server get their colour from the apworld.
+- Until it has been connected once, a notice points to Archipelago › Connect…. A seed made with another apworld release
+  gets a warning, as with the external client.
 - Not yet: the `/goal`, `/unlocks`, `/tapes` and `/checks` commands; the pause screen's soul total; platforms other
   than Windows.
 

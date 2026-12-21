@@ -50,6 +50,8 @@ for loc in sorted(names):
     L.append('    { %d, 0x%04X, "%s" },' % (loc, needs, esc(names[loc])))
 L += ["};", "#define RANDO_LOCATIONS (sizeof k_rando_locations / sizeof k_rando_locations[0])"]
 
+# the apworld release these tables come from (slot data "release" says which one a seed was made with)
+L.append('#define RANDO_RELEASE "%s"' % esc(D.RELEASE))
 # Graffiti Souls (Street Challenges included: their check comes with the soul's pickup)
 L.append("typedef struct { uint8_t bit; int64_t location; const char *name; } RandoSoulCheck;")
 L.append("static const RandoSoulCheck k_rando_soul_checks[] = {")

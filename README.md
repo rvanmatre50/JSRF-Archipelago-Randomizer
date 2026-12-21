@@ -61,9 +61,17 @@ default; the Options Creator in the Launcher makes the same file.
 ## Built-in client for JSRF Unleashed (alpha)
 
 There is also an early version of the client built into JSRF Unleashed itself. You connect from the game's own
-**Archipelago** menu, with no client running beside the game, and its item notices show in full screen too. For now it
-is source only: you build JSRF Unleashed with it from your own copy of the game. See
-[jsrf-unleashed/README.md](jsrf-unleashed/README.md).
+**Archipelago** menu, with no client running beside the game, and its item notices show in full screen too.
+
+1. Download `JSRF-Unleashed-Archipelago-0.6.11-ap1-windows-x86_64.zip` from this repository's **Releases** page and
+   unzip it anywhere.
+2. Run **JSRF Unleashed.exe**. The first time, it asks where to keep its settings and where your game is (the folder
+   with `default.xbe`, or your disc image, which it unpacks once).
+3. **Archipelago › Connect…**, enter the server, your slot name and the password, then start a New Game in an empty
+   save slot.
+
+It needs only your own copy of the game: no JSRF Unleashed install beforehand, no separate client. More, and how to
+build it yourself: [jsrf-unleashed/README.md](jsrf-unleashed/README.md).
 
 ## Building from source
 

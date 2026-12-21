@@ -773,6 +773,7 @@ static const RandoLocation k_rando_locations[] = {
     { 7493334, 0x0080, "Skyscraper District and Pharaoh Park - Jet Rank: Jet Flag" },
 };
 #define RANDO_LOCATIONS (sizeof k_rando_locations / sizeof k_rando_locations[0])
+#define RANDO_RELEASE "1.0a"
 typedef struct { uint8_t bit; int64_t location; const char *name; } RandoSoulCheck;
 static const RandoSoulCheck k_rando_soul_checks[] = {
     {   4, 7450000, "Dogenzaka Hill - Soul - Rooftop after the first two tags" },

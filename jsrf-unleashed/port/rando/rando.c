@@ -217,6 +217,25 @@ static void ap_frame(void)
         fprintf(stderr, "[RANDO] Archipelago status %d -> %d\n", g_ap_status, status);
         g_ap_status = status;
     }
+    {   /* each new connection: was the seed made with the apworld release these tables come from? (the old
+           client's check_release) */
+        static int release_gen;
+        RandoSlotInfo si;
+        rando_ap_slot_info(&si);
+        if (si.ready && si.gen != release_gen) {
+            release_gen = si.gen;
+            if (strcmp(si.release, RANDO_RELEASE) != 0) {
+                char made[32];
+                if (si.release[0]) snprintf(made, sizeof made, "JSRF v%.15s", si.release);
+                else snprintf(made, sizeof made, "an older JSRF build");
+                snprintf(text, sizeof text, "Seed made with %s; this JSRF Unleashed is for v%s: some checks may not work",
+                         made, RANDO_RELEASE);
+                nv_window_notice(text);
+            }
+            fprintf(stderr, "[RANDO] seed release %s, engine release %s\n", si.release[0] ? si.release : "(none)",
+                    RANDO_RELEASE);
+        }
+    }
     while (rando_ap_next(&index, &item, &notify, &flags, &from, finder, sizeof finder, name, sizeof name))
         rando_checks_item(index, item, flags, from, finder, name);
     rando_checks_frame(status == RANDO_AP_IN);
@@ -251,7 +270,12 @@ static void ap_connect(void)
         snprintf(text, sizeof text, "Connecting to %s as %s...", rando_ap_server(), rando_ap_slot());
         set_status_text(text);
     } else {
+        static int hinted;
         set_status_text("Not connected (no server and slot in archipelago.txt).");
+        if (!hinted) {                              /* the first start: where to connect */
+            hinted = 1;
+            nv_window_notice("To play Archipelago: Archipelago > Connect... at the top of the window (F11 leaves full screen)");
+        }
     }
 }
 #endif

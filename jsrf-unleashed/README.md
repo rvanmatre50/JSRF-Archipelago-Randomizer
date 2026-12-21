@@ -11,9 +11,11 @@ into the game's own picture, so they also show in full screen.
 It is an **alpha**, tested on **Windows** only. It isn't part of JuMatt's JSRF
 Unleashed, so please report problems with it in this repository, not upstream.
 
-The folder holds source only: the client's code, the small hooks it needs in
-JSRF Unleashed, and the scripts to build it in. There is no game code and no
-game data in it. See [Building](#building).
+Players don't need anything from this folder: the Windows download on this
+repository's **Releases** page is a complete JSRF Unleashed with the client
+inside. The folder holds its source: the client's code, the small hooks it
+needs in JSRF Unleashed, and the scripts to build it. There is no game code
+and no game data in it.
 
 ## What you need
 
@@ -22,7 +24,10 @@ game data in it. See [Building](#building).
 - **Archipelago 0.6.8 or newer** with this repository's `jsrf.apworld`
   (v1.0a). The client's tables are made from that version of the apworld; a
   seed from a different version can send the wrong checks.
-- **A JSRF Unleashed engine built with this folder**, as described under
+- **This JSRF Unleashed:** `JSRF-Unleashed-Archipelago-0.6.11-ap1-windows-x86_64.zip`
+  from this repository's **Releases** page (Windows 10 or 11, 64-bit, OpenGL
+  3.3). Unzip it anywhere and keep the `engine` folder beside
+  **JSRF Unleashed.exe**. You can also build it yourself, as described under
   [Building](#building).
 
 ## Playing
@@ -32,8 +37,14 @@ game data in it. See [Building](#building).
    - The archipelago.gg website can't generate JSRF seeds, because JSRF is a
      custom apworld. It can host one you generated yourself: upload the zip
      from Archipelago's `output` folder on its Host Game page.
-2. **Start the game in a window.** The menu bar is hidden in full screen
-   (F11 switches).
+2. **Run JSRF Unleashed.exe.** It isn't signed, so the first time Windows
+   may say it protected your PC: click **More info**, then **Run anyway**. The
+   first time, it also asks where to keep its settings (in its own folder, or
+   `%LOCALAPPDATA%\JSRF Unleashed`), then where your game is: the folder with
+   `default.xbe` in it, or the folder with your disc image (`.iso`), which it
+   offers to unpack once. Play in a window for the next step: the menu bar is
+   hidden in full screen (F11 switches). Until it has been connected once, a
+   notice points you to the menu.
 3. **Archipelago › Connect…** opens a small window. Enter:
    - **Server**, for example `archipelago.gg:12345` or `localhost:38281`;
    - **Slot name**, the `name` from your YAML;
@@ -44,6 +55,9 @@ game data in it. See [Building](#building).
    `%LOCALAPPDATA%\JSRF Unleashed`. Next time it connects by itself.
 4. **Start a New Game in an empty save slot.** Corn explains the rules and
    names your starting area, then sends you to the free-skate Garage.
+
+If the seed was made with a different release of the apworld, a notice
+says so: some checks may not match.
 
 Don't run the external JSRF Client at the same time. To play two slots on one computer, give each its own copy of
 the JSRF Unleashed folder: two engines in one folder share `archipelago.txt`

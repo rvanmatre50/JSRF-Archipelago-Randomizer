@@ -133,6 +133,7 @@ typedef struct {
     int      goal_jets;            /* goal "jet_ranks" (else Gouji in his Tower) */
     int      souls_required, tags_needed, challenges_needed, jets_needed;
     int      death_link;
+    char     release[16];          /* the apworld release the seed was made with ("" = before v1.0a) */
 } RandoSlotInfo;
 void rando_ap_slot_info(RandoSlotInfo *out);
 enum { RANDO_LOC_NONE, RANDO_LOC_MISSING, RANDO_LOC_CHECKED };   /* not in the slot / still to find / found */
