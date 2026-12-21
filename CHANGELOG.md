@@ -1,5 +1,19 @@
 # Changelog
 
+## Built-in client for JSRF Unleashed, alpha 1 (0.6.11-ap1), 2026-12-20
+
+New folder `jsrf-unleashed/`: the client built into JSRF Unleashed 0.6.11, as source to build the engine with (see its
+README). For seeds from the apworld v1.0a.
+
+- Connect from the game's own Archipelago menu (Connect, Disconnect, Use This Save). No client runs beside the game.
+- The external client's checks, items, held checks, Corn's talks and Tower question, Test Runs, Mystery Tape items,
+  Death Link (a retried rival battle counts as lost), the save guard, and progress put back after a game over.
+- Notices drawn into the game's picture, so they show in full screen. They use the game's own lettering, with item names
+  in the Archipelago Text Client's colours, and also show the items you send to other players. Starting items and items
+  given by the server get their colour from the apworld.
+- Not yet: the `/goal`, `/unlocks`, `/tapes` and `/checks` commands; the pause screen's soul total; platforms other
+  than Windows.
+
 ## v1.0a (alpha), 2026-11-19
 
 First public alpha.
@@ -43,3 +57,9 @@ First public alpha.
   including checks still held for a locked area and Mystery Tape pickups.
 - With Corn received as a character, he no longer also stands at his crew spot with his normal line: the only Corn in
   the Garage is the one who talks about Gouji's Tower.
+- Option names, tooltips, defaults and the Options Creator's panels now live in one file, `jsrf/options_layout.json`,
+  read when the world loads: rearranging or rewording the options no longer means touching the code. The Include
+  Graffiti Tags tooltip no longer runs past the tooltip's edge.
+- New options layout: Goal and Death Link sit in the first panel (Game Options); the Gouji's Tower requirements and
+  Jet Ranks Needed are in a panel called Goal. New defaults: graffiti tags on, 150 Graffiti Soul items, 50% of them
+  needed for Gouji's Tower (75). With tags off the soul items are lowered to what fits, as before.

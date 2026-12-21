@@ -2,7 +2,7 @@
 
 An [Archipelago](https://archipelago.gg) world and client for Jet Set Radio Future, played on JSRF Unleashed for Windows.
 
-**Current release: v1.5a (alpha).**
+**Current release: v1.0a (alpha).**
 
 ## What it does
 
@@ -19,7 +19,7 @@ arrives, and what you find in the city is sent out to the multiworld.
 | Rival gang battles (Doom Riders, Love Shockers, Immortals) | 3 |
 | Recruited characters (Rhyth, Boogie, Cube, Jazz, Soda) | 5, or 17 with the Test Run characters |
 | Jet ranks on Roboy's Test Runs | 39 |
-| Graffiti tag spots (off by default) | 573 |
+| Graffiti tag spots (on by default) | 573 |
 
 **Items:** an Unlock item for each area, every character, Mystery Tape items (an area's Street Challenges open with its
 tape), Graffiti Soul items, Gouji's Tower Unlock, and Spray Can / Health refills as filler.
@@ -57,6 +57,13 @@ default; the Options Creator in the Launcher makes the same file.
 | `/tapes` | Which Mystery Tape items you have |
 | `/checks` | Whether the loaded save is tied to your seed, and how many checks of each kind are done |
 | `/usesave` | Ties the loaded save to your seed |
+
+## Built-in client for JSRF Unleashed (alpha)
+
+There is also an early version of the client built into JSRF Unleashed itself. You connect from the game's own
+**Archipelago** menu, with no client running beside the game, and its item notices show in full screen too. For now it
+is source only: you build JSRF Unleashed with it from your own copy of the game. See
+[jsrf-unleashed/README.md](jsrf-unleashed/README.md).
 
 ## Building from source
 

@@ -65,9 +65,6 @@ Jet Set Radio Future:
     full: 50
     minimal: 0
 
-  ########
-  # Goal #
-  ########
   goal:
     # How you finish.
     # 
@@ -81,37 +78,28 @@ Jet Set Radio Future:
     defeat_gouji: 50
     jet_ranks: 0
 
-  jet_ranks_needed:
-    # Jet Ranks goal only: how many of the 39 Test Runs you need a Jet rank
-    # on (3 per area: Jet Graffiti, Jet Tech, and Jet Dash or Jet Flag).
-    # 39 means every one.
-    #
-    # You can define additional values between the minimum and maximum values.
-    # Minimum value is 1
-    # Maximum value is 39
-    39: 50
-    random: 0
-    random-low: 0 # random value weighted towards lower values
-    random-high: 0 # random value weighted towards higher values
-    random-range-1-39: 0 # random value between 1 and 39
+  death_link:
+    # Your deaths trigger everyone else to die too. Try not to make them angry.
+    'false': 50
+    'true': 0
 
-  #################
-  # Gouji's Tower #
-  #################
+  ########
+  # Goal #
+  ########
   souls_required_percent:
     # Gouji's Tower always needs the Gouji's Tower Unlock item. This option
     # and the Tag Spots and Street Challenges ones below stack more on top
     # of it: each one you turn on makes the road to the boss longer.
     # 
     # This one: the percent of your Graffiti Soul items (below) you need.
-    # Rounded up: 70 items at 70% means 49.
+    # Rounded up: 150 items at 50% means 75.
     # 
     # **0:** no souls needed, and no Graffiti Soul items are added.
     #
     # You can define additional values between the minimum and maximum values.
     # Minimum value is 0
     # Maximum value is 100
-    70: 50
+    50: 50
     random: 0
     random-low: 0 # random value weighted towards lower values
     random-high: 0 # random value weighted towards higher values
@@ -127,7 +115,7 @@ Jet Set Radio Future:
     # You can define additional values between the minimum and maximum values.
     # Minimum value is 1
     # Maximum value is 300
-    70: 50
+    150: 50
     random: 0
     random-low: 0 # random value weighted towards lower values
     random-high: 0 # random value weighted towards higher values
@@ -166,6 +154,20 @@ Jet Set Radio Future:
     random-low: 0 # random value weighted towards lower values
     random-high: 0 # random value weighted towards higher values
     random-range-0-65: 0 # random value between 0 and 65
+
+  jet_ranks_needed:
+    # Jet Ranks goal only: how many of the 39 Test Runs you need a Jet rank
+    # on (3 per area: Jet Graffiti, Jet Tech, and Jet Dash or Jet Flag).
+    # 39 means every one.
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 1
+    # Maximum value is 39
+    39: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-1-39: 0 # random value between 1 and 39
 
   ################
   # Starting Out #
@@ -217,10 +219,11 @@ Jet Set Radio Future:
   ##########
   include_tags:
     # Every graffiti tag spot in the 13 areas and The Future Site of Rokkaku
-    # Expo Stadium becomes a check: 573 in all, save point tags included. A spot counts once all of its pieces are
-    # sprayed. Makes the seed a lot longer.
-    'false': 50
-    'true': 0
+    # Expo Stadium becomes a check: 573 in all, save point tags included.
+    # A spot counts once all of its pieces are sprayed. Makes the seed a lot
+    # longer.
+    'false': 0
+    'true': 50
 
   include_mystery_tapes:
     # Each area's Mystery Tape becomes a check (13), and 13 Mystery Tape items
@@ -262,21 +265,6 @@ Jet Set Radio Future:
     'off': 0
     recruits: 50
     all: 0
-
-  ##############
-  # Multiworld #
-  ##############
-  death_link:
-    # When you go down, everyone else with Death Link goes down too, and
-    # the other way round. You go down when your health runs out or when you
-    # lose a rival gang battle (Doom Riders, Love Shockers, Immortals).
-    # 
-    # A death from someone else knocks you out the game's own way: game over
-    # and back to the main menu. Continue or start a New Game: the client
-    # puts back everything you had done in this seed. A death that comes in
-    # while you are in the Garage waits until you skate into an area.
-    'false': 50
-    'true': 0
 
   ###########################
   # Item & Location Options #
