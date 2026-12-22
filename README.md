@@ -2,7 +2,7 @@
 
 An [Archipelago](https://archipelago.gg) world and client for Jet Set Radio Future, played on JSRF Unleashed for Windows.
 
-**Current release: v1.6a (alpha).**
+**Current release: v1.0a (alpha).**
 
 ## What it does
 
@@ -61,9 +61,10 @@ default; the Options Creator in the Launcher makes the same file.
 ## Built-in client for JSRF Unleashed (alpha)
 
 There is also an early version of the client built into JSRF Unleashed itself. You connect from the game's own
-**Archipelago** menu, with no client running beside the game, and its item notices show in full screen too.
+**Archipelago** menu, with no client running beside the game, and its item notices show in full screen too. It has a
+tracker window (F4) that shows which checks your items let you get now.
 
-1. Download `JSRF-Unleashed-Archipelago-0.6.11-ap1-windows-x86_64.zip` from this repository's **Releases** page and
+1. Download `JSRF-Unleashed-Archipelago-0.6.11-ap2-windows-x86_64.zip` from this repository's **Releases** page and
    unzip it anywhere.
 2. Run **JSRF Unleashed.exe**. The first time, it asks where to keep its settings and where your game is (the folder
    with `default.xbe`, or your disc image, which it unpacks once).

@@ -50,6 +50,65 @@ for loc in sorted(names):
     L.append('    { %d, 0x%04X, "%s" },' % (loc, needs, esc(names[loc])))
 L += ["};", "#define RANDO_LOCATIONS (sizeof k_rando_locations / sizeof k_rando_locations[0])"]
 
+# the tracker's logic (the apworld's create_regions / set_rules), in k_rando_locations order: each location's region (for
+# grouping), its kind, the areas that must be reachable from the Garage and, with Mystery Tape items, the tape items it
+# needs. Reachable = the area's Unlock item and a connection to a reachable area (k_rando_connections; the Garage is open).
+KINDS = ["SOUL", "CHALLENGE", "TAPE", "RIVAL", "JET", "CHARACTER", "TAG"]
+logic = {}
+for i, area in enumerate(areas):
+    for j, loc in enumerate(D.AREA_LOCATIONS[area]):
+        kind = {"soul": "SOUL", "challenge_soul": "CHALLENGE", "tape": "TAPE"}[loc.kind]
+        logic[D.BASE_ID + 100 * i + j] = (area, kind, (area,) + tuple(loc.reach), (area,) if kind == "CHALLENGE" else ())
+for ta in D.TAG_AREAS:
+    for slot, _ in D.TAG_SPOTS[ta]:
+        logic[D.tag_id(ta, slot)] = (D.TAG_REGION[ta], "TAG", (D.TAG_REGION[ta],), ())
+for u in D.CHARACTER_UNLOCKS:
+    need, tapes = (u.area,) + tuple(u.reach), ()
+    if u.kind == "test_run":           # Roboy's Test Runs open in each of these areas
+        tapes = need
+        need = need + tuple(r for a in need for r in D.soul_reach(a))
+    logic[D.character_location_id(u.char)] = (u.area, "CHARACTER", need, tapes)
+for r in D.RIVAL_BATTLES:
+    logic[D.rival_location_id(r)] = (r.area, "RIVAL", (r.area,), ())
+for t in D.TEST_RUNS:
+    logic[D.jet_location_id(t)] = (t.area, "JET", (t.area,) + D.soul_reach(t.area), (t.area,))
+assert set(logic) == set(names), "every location needs a logic entry"
+def mask(seq):
+    m = 0
+    for a in seq:
+        m |= area_bit[a]
+    return m
+def label(loc):
+    """the name without its area (and kind), as the tracker lists it under the area and kind"""
+    region, kind = logic[loc][0], logic[loc][1]
+    n = names[loc]
+    if n.startswith(region + " - "):
+        n = n[len(region) + 3:]
+    elif n.startswith(D.EXPO + " - "):
+        n = "Expo Stadium: " + n[len(D.EXPO) + 3:]
+    for pre in ("Soul - ", "Street Challenge - ", "Jet Rank: "):
+        if n.startswith(pre):
+            n = n[len(pre):]
+    return n
+L.append("enum { " + ", ".join("RANDO_K_%s" % k for k in KINDS) + " };   /* a location's kind, in the tracker's order */")
+soul_number = {loc: bit + 1 for bit, loc in G.SOUL_LOCATIONS.items()}   # the wiki's number (the game's soul id + 1)
+L.append("/* region: the area it is listed under; areas: area bits that must be reachable; tapes: Mystery Tape items it needs")
+L.append(" * (area bits) when the slot has tape items; soul: the Graffiti Soul's number, as the wiki counts (0 = not a soul) */")
+L.append("typedef struct { uint8_t region, kind; uint16_t areas, tapes; uint8_t soul; const char *label; } RandoLogic;")
+L.append("static const RandoLogic k_rando_logic[] = {")
+for loc in sorted(names):
+    region, kind, need, tapes = logic[loc]
+    L.append('    { %2d, RANDO_K_%s, 0x%04X, 0x%04X, %3d, "%s" },' % (areas.index(region), kind, mask(need), mask(tapes),
+                                                                    soul_number.get(loc, 0), esc(label(loc))))
+L.append("};")
+L.append("#define RANDO_GARAGE_NODE 0xFF   /* the Garage in k_rando_connections: always reachable */")
+L.append("typedef struct { uint8_t a, b; } RandoConnection;   /* two-way: entering an area needs its Unlock item */")
+L.append("static const RandoConnection k_rando_connections[] = {")
+node = lambda a: "RANDO_GARAGE_NODE" if a == D.GARAGE else str(areas.index(a))
+L += ["    { %s, %s },   /* %s - %s */" % (node(a), node(b), esc(a), esc(b)) for a, b in D.CONNECTIONS]
+L += ["};", "#define RANDO_CONNECTIONS (sizeof k_rando_connections / sizeof k_rando_connections[0])"]
+L.append("#define RANDO_TOWER_PARENT %d   /* %s: Gouji's Tower is entered from here */" % (areas.index(D.TOWER_PARENT), esc(D.TOWER_PARENT)))
+
 # the apworld release these tables come from (slot data "release" says which one a seed was made with)
 L.append('#define RANDO_RELEASE "%s"' % esc(D.RELEASE))
 # Graffiti Souls (Street Challenges included: their check comes with the soul's pickup)

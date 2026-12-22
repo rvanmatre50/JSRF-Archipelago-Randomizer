@@ -24,7 +24,7 @@ and no game data in it.
 - **Archipelago 0.6.8 or newer** with this repository's `jsrf.apworld`
   (v1.0a). The client's tables are made from that version of the apworld; a
   seed from a different version can send the wrong checks.
-- **This JSRF Unleashed:** `JSRF-Unleashed-Archipelago-0.6.11-ap1-windows-x86_64.zip`
+- **This JSRF Unleashed:** `JSRF-Unleashed-Archipelago-0.6.11-ap2-windows-x86_64.zip`
   from this repository's **Releases** page (Windows 10 or 11, 64-bit, OpenGL
   3.3). Unzip it anywhere and keep the `engine` folder beside
   **JSRF Unleashed.exe**. You can also build it yourself, as described under
@@ -125,12 +125,36 @@ Item names have the Archipelago Text Client's colours:
 When many come at once, a few are shown and the rest are counted ("And 5 more
 items sent to other players").
 
+### Tracker
+
+**Archipelago › Tracker…** or **F4** (F4 again closes it; Alt+F4 still quits)
+opens a window beside the game. It stays open and updates by itself while you
+play.
+- **Top:** the goal's progress (Tower Unlock, Graffiti Souls, tag spots,
+  Street Challenges, or Jet ranks), green once met.
+- **Left:** every area, with how many checks you can get now and how many are
+  left. It also says whether an area is locked, has no way in yet, or (with
+  Mystery Tape items) has its tape.
+- **Right:** the selected area's checks by kind, with the soul number (as the
+  wiki counts them) for Graffiti Souls and Street Challenges:
+  - **green:** your items let you get it now;
+  - **red:** not yet, with the reason: an Unlock, a way in, or a Mystery Tape;
+  - **amber:** found in the game, waiting for its area's Unlock;
+  - **grey:** done.
+- **Buttons:** **All** or **Can get now**, **Hide done**, and **Always on
+  top**, which keeps it over the game, also in full screen. The mouse wheel
+  scrolls either side.
+
+"Can get now" follows the apworld's own rules: the area's Unlock and a way in
+from the Garage, the extra areas some spots need, the Mystery Tape for Street
+Challenges, and Roboy's Test Runs for Jet ranks and the Test Run characters.
+
 ### Not in it (yet)
 
 - **Hints, chat and `!` commands:** run the Archipelago Text Client beside the
   game, connected to the same slot.
-- **The external client's `/goal`, `/unlocks`, `/tapes` and `/checks`.**
-  Corn's Garage talk lists what the goal still needs.
+- **The external client's `/unlocks` and `/tapes` lists.** The tracker shows
+  which areas are open and which tapes you have.
 - **The pause screen's soul total** counts the souls you picked up as well as
   your Graffiti Soul items, so it can be higher than the items you have.
 - **Other platforms.** Only the Windows build has been played. The Connect
@@ -146,6 +170,7 @@ items sent to other players").
 
 In the data folder:
 - `archipelago.txt`: the connection;
+- `tracker.txt`: the tracker window's place, size and buttons;
 - `ap-cache\`: Archipelago's item-name lists, and one small progress file per
   seed and slot, so a restart doesn't announce or hand out items twice.
 
@@ -196,7 +221,7 @@ the client in, and the Archipelago connection library,
    Without it the engine builds without the Archipelago connection.
 5. **Windows:** JSRF Unleashed's Windows build is cross-compiled on Linux.
    Follow the recipe at the top of its `launcher/windows/package.sh`, adding
-   `-DJSRF_APCPP_DIR=...` and `-DJSRF_VERSION=0.6.11-ap1`.
+   `-DJSRF_APCPP_DIR=...` and `-DJSRF_VERSION=0.6.11-ap2`.
    - IXWebSocket links `Crypt32` with a capital C. In llvm-mingw's
      `x86_64-w64-mingw32/lib`, add a link `libCrypt32.a -> libcrypt32.a`.
    - After `package.sh`, unpack its zip and run:
@@ -227,7 +252,7 @@ apworld's locations or items change:
 | File | What it does |
 |---|---|
 | `apply.sh` | puts the client into a JSRF Unleashed 0.6.11 tree |
-| `hooks.patch` | the hooks in JSRF Unleashed's own files: `port/recomp_manual.c` (soul pickup, mission update), `src/kernel/kernel_bridge.c` (file open, read, close), `src/nv2a_gl/nv2a_gl.c` (the Archipelago menu, the notices), `port/CMakeLists.txt`, and `NOTICE` |
+| `hooks.patch` | the hooks in JSRF Unleashed's own files: `port/recomp_manual.c` (soul pickup, mission update), `src/kernel/kernel_bridge.c` (file open, read, close), `src/nv2a_gl/nv2a_gl.c` (the Archipelago menu, F4, the notices), `port/CMakeLists.txt`, and `NOTICE` |
 | `gen_tables.py` | makes `rando_tables.h` from the apworld |
 | `port/rando/rando.c`, `rando.h` | the engine side: the soul hook, the connection's life, the menu's requests |
 | `port/rando/rando_ap.cpp` | the glue to APCpp: slot data, locations, items, messages, Death Link |
@@ -236,6 +261,9 @@ apworld's locations or items change:
 | `port/rando/rando_talk.c` | Corn's words and Garage, built at run time from your disc's files and served to the game's own reads (nothing on disk is changed) |
 | `port/rando/rando_font.c` | the notices' lettering, from your copy's `jetfont.dat` (`jsrf/jetfont.py` in C) |
 | `port/rando/rando_win_ui.c` | the Connect window (Windows) |
+| `port/rando/rando_track.c`, `rando_track.h` | the tracker's logic (the apworld's rules) and the snapshot the game thread hands to the window |
+| `port/rando/rando_tracker_view.c`, `rando_tracker_view.h` | the tracker window's layout, as shapes and texts (no Windows code) |
+| `port/rando/rando_tracker_win.c` | the tracker window (Windows): its own thread, drawn with GDI |
 | `port/rando/rando_mem.h` | safe reads of the game's memory |
 | `port/rando/rando_tables.h` | generated from the apworld |
 | `port/rando/apcpp-fork.patch` | the patch for APCpp |

@@ -21,6 +21,9 @@
 #include "rando/rando.h"
 #include "rando/rando_mem.h"
 #include "rando/rando_tables.h"
+#ifdef RANDO_AP
+#include "rando/rando_track.h"
+#endif
 
 #define XBOX_RAM          (64u << 20)
 #define FLAG_MGR          0x001EFFB0u             /* the story flag manager */
@@ -303,6 +306,7 @@ void rando_frame(void)
         g_ap_status = -1;
         nv_window_notice("Disconnected from Archipelago");
         set_status_text("Not connected.");
+        rando_track_clear();
     }
     else if (req == RANDO_REQ_USE_SAVE) {
         if (g_ap) rando_checks_use_save(); else nv_window_notice("Connect to Archipelago first");

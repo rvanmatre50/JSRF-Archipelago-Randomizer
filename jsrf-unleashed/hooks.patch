@@ -30,10 +30,10 @@ index dcbe98d..92f7c38 100644
 +
  Contributors to xboxrecomp itself are credited in CONTRIBUTORS.md.
 diff --git a/port/CMakeLists.txt b/port/CMakeLists.txt
-index 65b07e8..362ac1b 100644
+index 65b07e8..0637227 100644
 --- a/port/CMakeLists.txt
 +++ b/port/CMakeLists.txt
-@@ -208,6 +208,23 @@ file(WRITE "${JSRF_SEED_C}.new"
+@@ -208,6 +208,26 @@ file(WRITE "${JSRF_SEED_C}.new"
      "const size_t jsrf_shader_seed_len = ${_jsrf_seed_len};\n")
  configure_file("${JSRF_SEED_C}.new" "${JSRF_SEED_C}" COPYONLY)
  target_sources(jsrf_recomp PRIVATE "${JSRF_SEED_C}")
@@ -49,7 +49,10 @@ index 65b07e8..362ac1b 100644
 +if(JSRF_APCPP_DIR)
 +    enable_language(CXX)
 +    add_subdirectory("${JSRF_APCPP_DIR}" "${CMAKE_BINARY_DIR}/apcpp")
-+    target_sources(jsrf_recomp PRIVATE rando/rando_ap.cpp rando/rando_checks.c rando/rando_flow.c)
++    target_sources(jsrf_recomp PRIVATE rando/rando_ap.cpp rando/rando_checks.c rando/rando_flow.c rando/rando_track.c)
++    if(WIN32)   # the tracker window (Archipelago > Tracker..., F4)
++        target_sources(jsrf_recomp PRIVATE rando/rando_tracker_view.c rando/rando_tracker_win.c)
++    endif()
 +    target_link_libraries(jsrf_recomp PRIVATE APCpp)
 +    target_compile_definitions(jsrf_recomp PRIVATE RANDO_AP=1)
 +    set_source_files_properties(rando/rando_ap.cpp PROPERTIES COMPILE_OPTIONS "-std=c++17")
@@ -123,22 +126,25 @@ index eb4a23e..bb8e31e 100644
      /* What a read actually delivered. A decoder that rejects its input cannot
       * say whether the bytes were wrong or the read was, and the two look
 diff --git a/src/nv2a_gl/nv2a_gl.c b/src/nv2a_gl/nv2a_gl.c
-index 716600c..4cfaaa6 100644
+index 716600c..c0e8a07 100644
 --- a/src/nv2a_gl/nv2a_gl.c
 +++ b/src/nv2a_gl/nv2a_gl.c
-@@ -1841,6 +1841,11 @@ enum { MENU_RES1 = 101, MENU_FULL = 111, MENU_PIC1 = 112, MENU_SMAA = 120, MENU_
+@@ -1841,6 +1841,14 @@ enum { MENU_RES1 = 101, MENU_FULL = 111, MENU_PIC1 = 112, MENU_SMAA = 120, MENU_
         MENU_RCAM = 130, MENU_RCAMT = 131, MENU_PHOTO = 132, MENU_VIB = 133, MENU_MAPS = 139, MENU_MAP0 = 140 };
  static HWND  g_menu_hwnd;
  static HMENU g_menu_bar, g_menu_video, g_menu_res, g_menu_aa, g_menu_pic, g_menu_controls;
 +#define MENU_AP_CONNECT    170   /* Archipelago fork: Archipelago > Connect... */
 +#define MENU_AP_DISCONNECT 171
 +#define MENU_AP_USE_SAVE   172   /* tie the loaded save to the seed although it has older progress */
++#define MENU_AP_TRACKER    173   /* the tracker window (also F4) */
 +void rando_ap_dialog(void *hwnd);      /* port/rando/rando_win_ui.c */
++extern void rando_tracker_open(void *hwnd) __attribute__((weak));     /* port/rando/rando_tracker_win.c (with APCpp) */
++extern void rando_tracker_toggle(void *hwnd) __attribute__((weak));
 +void rando_ap_request(int what);       /* port/rando/rando.c (2 = disconnect, 3 = use this save) */
  
  static void sdl_menu_update(void)
  {
-@@ -1942,6 +1947,16 @@ static void sdl_menu_init(void)
+@@ -1942,6 +1950,17 @@ static void sdl_menu_init(void)
              AppendMenuW(g_menu_bar, MF_POPUP, (UINT_PTR)maps, L"&Maps");
          }
      }
@@ -147,6 +153,7 @@ index 716600c..4cfaaa6 100644
 +        if (ap) {
 +            AppendMenuW(ap, MF_STRING, MENU_AP_CONNECT, L"&Connect...");
 +            AppendMenuW(ap, MF_STRING, MENU_AP_DISCONNECT, L"&Disconnect");
++            if (rando_tracker_open) AppendMenuW(ap, MF_STRING, MENU_AP_TRACKER, L"&Tracker...\tF4");
 +            AppendMenuW(ap, MF_SEPARATOR, 0, NULL);
 +            AppendMenuW(ap, MF_STRING, MENU_AP_USE_SAVE, L"&Use This Save");
 +            AppendMenuW(g_menu_bar, MF_POPUP, (UINT_PTR)ap, L"&Archipelago");
@@ -155,7 +162,7 @@ index 716600c..4cfaaa6 100644
      SDL_EventState(SDL_SYSWMEVENT, SDL_ENABLE);
      sdl_menu_update();
      sdl_menu_show(!(SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN_DESKTOP));
-@@ -1990,6 +2005,13 @@ static void sdl_menu_command(unsigned id)
+@@ -1990,6 +2009,15 @@ static void sdl_menu_command(unsigned id)
          nv_window_request_map(-1);
      } else if (id >= MENU_MAP0 && id < MENU_MAP0 + (unsigned)JSRF_MAP_COUNT) {
          nv_window_request_map(k_jsrf_maps[id - MENU_MAP0].mission);
@@ -166,10 +173,12 @@ index 716600c..4cfaaa6 100644
 +        rando_ap_request(2);
 +    } else if (id == MENU_AP_USE_SAVE) {
 +        rando_ap_request(3);
++    } else if (id == MENU_AP_TRACKER) {
++        if (rando_tracker_open) rando_tracker_open(g_menu_hwnd);
      } else if (id == MENU_RCAM || id == MENU_RCAMT) {
          /* The one that is on, chosen again, turns it off. */
          int want = id == MENU_RCAMT ? 2 : 1;
-@@ -2006,6 +2028,8 @@ static void sdl_menu_command(unsigned id)
+@@ -2006,6 +2034,8 @@ static void sdl_menu_command(unsigned id)
   * blending: the panel is opaque, dark, with the title in the HUD's green. */
  static const struct { char c; unsigned char rows[7]; } k_help_font[] = {
      { ' ', { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 } },
@@ -178,7 +187,7 @@ index 716600c..4cfaaa6 100644
      { '(', { 0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02 } },
      { ')', { 0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08 } },
      { ',', { 0x00, 0x00, 0x00, 0x00, 0x0C, 0x04, 0x08 } },
-@@ -2145,6 +2169,391 @@ static void help_panel_draw(HelpPanel *hp, int ww, int wh)
+@@ -2145,6 +2175,391 @@ static void help_panel_draw(HelpPanel *hp, int ww, int wh)
                        GL_COLOR_BUFFER_BIT, GL_NEAREST);
  }
  
@@ -570,7 +579,7 @@ index 716600c..4cfaaa6 100644
  /* The frame, fitted into the window between black bars: a widened scene at
   * 16:9 (the 640x480 surface holds a 16:9 view squeezed), anything else at its
   * own shape. One blit; every piece of GL state the renderer caches is put
-@@ -2177,6 +2586,7 @@ static void sdl_present(GLuint src_fbo, int sw, int sh)
+@@ -2177,6 +2592,7 @@ static void sdl_present(GLuint src_fbo, int sw, int sh)
                        (ww - dw) / 2, (wh - dh) / 2, (ww - dw) / 2 + dw, (wh - dh) / 2 + dh,
                        GL_COLOR_BUFFER_BIT, GL_LINEAR);
      { static HelpPanel hp; help_panel_draw(&hp, ww, wh); }
@@ -578,7 +587,7 @@ index 716600c..4cfaaa6 100644
      SDL_GL_SwapWindow(g_window);
      glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)rfb);
      glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)dfb);
-@@ -2433,6 +2843,7 @@ static int SDLCALL pres_main(void *arg)
+@@ -2433,6 +2849,7 @@ static int SDLCALL pres_main(void *arg)
              }
          }
          { static HelpPanel hp; help_panel_draw(&hp, ww, wh); }
@@ -586,11 +595,17 @@ index 716600c..4cfaaa6 100644
          SDL_GL_SwapWindow(g_window);
          glFinish();                     /* the swap done: when the display took it */
          t = mono_now();
-@@ -2601,6 +3012,7 @@ static void sdl_pump(void)
+@@ -2601,6 +3018,13 @@ static void sdl_pump(void)
                  if (k == SDL_SCANCODE_F9)  { sdl_choose_scale(); break; }
                  if (k == SDL_SCANCODE_F8)  { sdl_choose_aa(); break; }
                  if (k == SDL_SCANCODE_F6)  { nv_window_request_map(-1); break; }   /* the map selector */
 +                if (k == SDL_SCANCODE_F5)  { nv_window_notice("Test notice from the engine (F5)"); break; }   /* Archipelago fork */
++#ifdef _WIN32
++                if (k == SDL_SCANCODE_F4 && !(ev.key.keysym.mod & KMOD_ALT) && rando_tracker_toggle) {   /* Archipelago fork */
++                    rando_tracker_toggle(g_menu_hwnd);
++                    break;
++                }
++#endif
                  if (k == SDL_SCANCODE_F7)  {   /* the camera -> tracking -> off -> the camera */
                      int m = nv_window_pref_rstick_camera();
                      sdl_set_rstick_camera(m == 1 ? 2 : m == 2 ? 0 : 1);

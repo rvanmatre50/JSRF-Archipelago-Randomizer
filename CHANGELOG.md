@@ -1,5 +1,15 @@
 # Changelog
 
+## Built-in client for JSRF Unleashed, alpha 2 (0.6.11-ap2), 2026-12-21
+
+New download: `JSRF-Unleashed-Archipelago-0.6.11-ap2-windows-x86_64.zip`. For seeds from the apworld v1.0a, as before.
+
+- A tracker window: Archipelago › Tracker… or F4. It shows the goal's progress, then every area with how many checks you
+  can get now and how many are left, and the selected area's checks: green when your items let you get them (the
+  apworld's own rules), red with the reason when not yet, amber when found but waiting for an Unlock, grey when done.
+  Graffiti Souls and Street Challenges show their soul number. All / Can get now, Hide done, Always on top. It runs
+  beside the game, updates by itself, and remembers its place.
+
 ## Built-in client for JSRF Unleashed, alpha 1 (0.6.11-ap1), 2026-12-20
 
 A Windows download, `JSRF-Unleashed-Archipelago-0.6.11-ap1-windows-x86_64.zip`: JSRF Unleashed 0.6.11 with the client

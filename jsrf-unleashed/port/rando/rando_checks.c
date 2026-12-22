@@ -41,6 +41,7 @@
 #include "rando/rando.h"
 #include "rando/rando_mem.h"
 #include "rando/rando_tables.h"
+#include "rando/rando_track.h"
 
 /* ---- game addresses (default.xbe; the client's game.py) ---------------------- */
 #define XBOX_RAM          (64u << 20)
@@ -965,6 +966,54 @@ static void sent_notices(uint32_t now)
     }
 }
 
+/* The tracker window's snapshot (rando_track.h), a few times a second while it is open. */
+#define TRACK_MS 250u
+static void track_publish(uint32_t now, int connected)
+{
+    static RandoTrack t;
+    static uint32_t last;
+    uint16_t open, reach;
+    int i;
+    if (!rando_track_wanted() || now - last < TRACK_MS) return;
+    last = now;
+    memset(&t, 0, sizeof t);
+    t.connected = connected;
+    t.ready = connected && g_live_ready && g_info.ready;
+    snprintf(t.slot, sizeof t.slot, "%s", rando_ap_slot());
+    if (t.ready) {
+        open = rando_checks_open_areas();
+        reach = rando_track_reachable(open);
+        t.goal_jets = g_info.goal_jets;
+        t.tape_items = g_info.tape_items;
+        t.goal_done = g_goal_told;
+        t.souls = g_soul_items;               t.souls_needed = g_info.souls_required;
+        t.tags = g_tags_done;                 t.tags_needed = g_info.tags_needed;
+        t.challenges = g_challenges_done;     t.challenges_needed = g_info.challenges_needed;
+        t.jets = g_jets_done;                 t.jets_needed = g_info.jets_needed;
+        t.tower_unlock = g_tower_item;
+        t.tower_open = rando_checks_tower_open();
+        t.unlocked = open;
+        t.reachable = reach;
+        t.tapes = g_tape_items;
+        for (i = 0; i < (int)RANDO_LOCATIONS; i++) {
+            if (g_state[i] == RANDO_LOC_NONE) t.state[i] = RANDO_TR_NONE;
+            else if (g_state[i] == RANDO_LOC_CHECKED || g_sent[i]) t.state[i] = RANDO_TR_DONE;
+            else if (g_held[i]) {
+                unsigned locked = k_rando_locations[i].needs & (uint16_t)~open;
+                int a = 0;
+                while (a < RANDO_AREA_COUNT - 1 && !(locked >> a & 1u)) a++;
+                t.state[i] = RANDO_TR_HELD;
+                t.why[i] = (uint8_t)(RANDO_WHY_UNLOCK << 4 | a);
+            } else {
+                int why = rando_track_why(i, reach, open, g_tape_items, g_info.tape_items);
+                t.state[i] = why ? RANDO_TR_NOT_YET : RANDO_TR_GET;
+                t.why[i] = (uint8_t)why;
+            }
+        }
+    }
+    rando_track_publish(&t);
+}
+
 void rando_checks_frame(int connected)
 {
     static int found[RANDO_LOCATIONS + 64];
@@ -979,6 +1028,7 @@ void rando_checks_frame(int connected)
     if (__atomic_exchange_n(&g_use_save, 0, __ATOMIC_ACQ_REL)) {
         if (g_live_ready) use_save(); else notice("Connect to Archipelago first");
     }
+    track_publish(now, connected);
     if (!g_live_ready) { progress_save(); return; }
     if (!g_scan_now && now - g_last_scan < SCAN_MS) return;
     g_scan_now = 0;
