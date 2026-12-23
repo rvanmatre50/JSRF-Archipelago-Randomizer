@@ -27,5 +27,5 @@ fi
 mkdir -p port/rando
 cp "$here"/port/rando/* port/rando/
 chmod +x port/rando/package_ap.sh
-echo "The Archipelago client is in $tree (port/rando, plus hooks in four files and NOTICE)."
+echo "The Archipelago client is in $tree (port/rando, plus hooks in five files and NOTICE)."
 echo "APCpp's patch for the next step: $tree/port/rando/apcpp-fork.patch"

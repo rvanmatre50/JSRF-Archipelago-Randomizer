@@ -42,6 +42,15 @@
       ]
     },
     {
+      "name": "Traps",
+      "options": [
+        "trap_mode",
+        "trap_percent",
+        "trap_count",
+        "trap_weighting"
+      ]
+    },
+    {
       "name": "Multiworld",
       "options": []
     }
@@ -178,6 +187,38 @@
       "description": "Your deaths trigger everyone else to die too. Try not to make them angry.",
       "shown": true,
       "default": false
+    },
+    "trap_mode": {
+      "display_name": "Traps By",
+      "description": "How the number of traps is set. Traps take the place of filler (Spray Can\nand Health Refills), mixed as Trap Mix says. The six: Spray Can Spill\n(drop half your cans), Death's Door (health down to 1), Leaky Cans (20 s:\ncans you pick up don't count), Backwards Day (15 s: left and right\nswapped), Butterfingers (15 s: jump and spray swapped) and Speed Limit\n(15 s: top speed capped, no boost). They wait until you are skating in\nan area and never cause a game over.\n\n**Percent of Filler:** Trap Percent of the filler becomes traps.\n\n**Set Number:** exactly Trap Count traps (fewer if there are not that\nmany filler slots, with a warning).",
+      "shown": true,
+      "default": "percent_of_filler",
+      "choice_names": {
+        "percent_of_filler": "Percent of Filler",
+        "set_number": "Set Number"
+      }
+    },
+    "trap_percent": {
+      "display_name": "Trap Percent (%)",
+      "description": "Traps By Percent of Filler: the percent of filler items that become\ntraps, rounded. 50 with 300 filler slots is 150 traps.\n\n**0** (the default): no traps.",
+      "shown": true,
+      "default": 0
+    },
+    "trap_count": {
+      "display_name": "Trap Count",
+      "description": "Traps By Set Number: how many traps (0-500). Lowered to the number of\nfiller slots if there are fewer, with a warning.\n\n**0** (the default): no traps.",
+      "shown": true,
+      "default": 0
+    },
+    "trap_weighting": {
+      "display_name": "Trap Mix",
+      "description": "How the traps are shared between the six kinds. With 6 or more traps,\nevery trap shows up at least once.\n\n**Equal** (the default): an even split, every trap the same number of\ntimes (give or take one).\n\n**Random Weights:** each trap gets a random weight for the seed, so one\nseed may have lots of Speed Limits and the next lots of Leaky Cans. No\ntrap is ever more than a third of the traps. The mix is in the spoiler\nlog.",
+      "shown": true,
+      "default": "equal",
+      "choice_names": {
+        "equal": "Equal",
+        "random_weights": "Random Weights"
+      }
     }
   }
 }

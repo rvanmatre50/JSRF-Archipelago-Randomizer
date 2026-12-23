@@ -19,7 +19,8 @@
  *   area Unlocks (they release held checks), characters (the roster:
  *   client.sync_roster), Graffiti Souls (the game's soul counter:
  *   client.sync_soul_counter), Spray Can and Health Refills (once each, counted
- *   in a file so a restart does not hand them out again).
+ *   in a file so a restart does not hand them out again), traps (rando_traps.c; set off once each, one at a time,
+ *   while skating in an area, and counted in the same file).
  *   Mystery Tape items, the Tower Unlock and the goal are not handled yet.
  *
  * Saves: a save is tied to the seed by the same marker the client writes
@@ -180,6 +181,7 @@ static int g_item_count, g_item_cap;
 static uint16_t g_area_items;              /* area Unlock items received (bit = area index) */
 static uint32_t g_char_items;              /* character items received (bit = character) */
 static int g_soul_items, g_refill_items, g_tower_item;
+static int g_trap_items;                   /* trap items received */
 static uint16_t g_tape_items;              /* Mystery Tape items received (bit = area index) */
 static uint8_t g_own[RANDO_LOCATIONS];     /* done in this seed's game (kept in the progress file): put back if a save lacks it */
 static uint32_t g_restore_at;
@@ -192,6 +194,7 @@ static char g_progress_file[700];
 static int g_progress_loaded, g_progress_dirty;
 static int g_shown;                        /* items of the list announced on screen */
 static int g_refills_done;                 /* refill items handed out */
+static int g_traps_done;                   /* trap items set off */
 static int g_tower_asked;                  /* Corn asked about the Tower by himself */
 
 static enum { SAVE_WAITING, SAVE_OK, SAVE_OLD, SAVE_FOREIGN } g_save, g_save_told = SAVE_WAITING;
@@ -212,13 +215,14 @@ static void progress_load(void)
               || name[i] == '-' || name[i] == '.')) name[i] = '_';
     rando_data_dir(dir, sizeof dir);
     snprintf(g_progress_file, sizeof g_progress_file, "%s/ap-cache/%s", dir, name);
-    g_shown = g_refills_done = g_tower_asked = 0;
+    g_shown = g_refills_done = g_tower_asked = g_traps_done = 0;
     memset(g_own, 0, sizeof g_own);
     fp = fopen(g_progress_file, "rb");
     if (fp) {
         while (fgets(line, sizeof line, fp)) {
             if (!strncmp(line, "shown ", 6)) g_shown = atoi(line + 6);
             else if (!strncmp(line, "refills ", 8)) g_refills_done = atoi(line + 8);
+            else if (!strncmp(line, "traps ", 6)) g_traps_done = atoi(line + 6);
             else if (!strncmp(line, "tower_asked ", 12)) g_tower_asked = atoi(line + 12);
             else if (!strncmp(line, "done ", 5)) {
                 int ix = loc_index(strtoll(line + 5, NULL, 10));
@@ -229,7 +233,8 @@ static void progress_load(void)
     }
     g_progress_loaded = 1;
     g_progress_dirty = 0;
-    fprintf(stderr, "[RANDO] progress %s: %d items shown, %d refills handed out\n", g_progress_file, g_shown, g_refills_done);
+    fprintf(stderr, "[RANDO] progress %s: %d items shown, %d refills handed out, %d traps set off\n", g_progress_file,
+            g_shown, g_refills_done, g_traps_done);
 }
 
 static void progress_save(void)
@@ -238,7 +243,7 @@ static void progress_save(void)
     if (!g_progress_loaded || !g_progress_dirty) return;
     fp = fopen(g_progress_file, "wb");
     if (!fp) { fprintf(stderr, "[RANDO] could not write %s\n", g_progress_file); g_progress_dirty = 0; return; }
-    fprintf(fp, "shown %d\nrefills %d\ntower_asked %d\n", g_shown, g_refills_done, g_tower_asked);
+    fprintf(fp, "shown %d\nrefills %d\ntower_asked %d\ntraps %d\n", g_shown, g_refills_done, g_tower_asked, g_traps_done);
     {   /* what this seed's game has shown done (put back into a save that lacks it: a game over, a New Game) */
         size_t i;
         for (i = 0; i < RANDO_LOCATIONS; i++)
@@ -255,6 +260,8 @@ void rando_checks_reset(void)
     g_area_items = 0;
     g_char_items = 0;
     g_soul_items = g_refill_items = g_tower_item = 0;
+    g_trap_items = 0;
+    rando_traps_reset();
     g_tape_items = 0;
     g_progress_loaded = 0;
     g_gen_seen = 0;
@@ -313,6 +320,7 @@ void rando_checks_item(int index, int64_t item, int flags, int from, const char 
         case RANDO_ITEM_CANS: case RANDO_ITEM_HEALTH: g_refill_items++; break;
         case RANDO_ITEM_TOWER: g_tower_item = 1; break;
         case RANDO_ITEM_TAPE: g_tape_items |= (uint16_t)(1u << k->arg); break;
+        case RANDO_ITEM_TRAP: g_trap_items++; break;
         default: break;
         }
     }
@@ -356,6 +364,7 @@ static void apply_refills(uint32_t player)
         if (max <= 0 || max > 9999) return;
         fprintf(stderr, "[RANDO] spray cans %d -> %d\n", (int32_t)MEM32(player + P_CANS), max);
         MEM32(player + P_CANS) = (uint32_t)max;
+        rando_traps_cans_set(player);              /* not a pickup for Leaky Cans to take back */
     }
     if (health) {
         int32_t max = (int32_t)MEM32(player + P_HEALTH + 4u);
@@ -745,19 +754,11 @@ static int soul_number(int64_t location)
     return 0;
 }
 
-static int is_tag(int64_t location)
-{
-    size_t k;
-    for (k = 0; k < RANDO_TAGS; k++)
-        if (k_rando_tags[k].location == location) return 1;
-    return 0;
-}
-
 static void report(const int *found, int n)
 {
     static int64_t send[RANDO_LOCATIONS];
     uint16_t open_areas = g_area_items | (g_info.start_area >= 0 ? (uint16_t)(1u << g_info.start_area) : 0);
-    int i, count = 0, told = 0, more = 0;
+    int i, count = 0;
     for (i = 0; i < n; i++) {
         int ix = found[i];
         const RandoLocation *l = &k_rando_locations[ix];
@@ -782,14 +783,9 @@ static void report(const int *found, int n)
         send[count++] = l->location;
         g_sent[ix] = 1;
         fprintf(stderr, "[RANDO] check: %s\n", l->name);
-        if (!g_burst && !is_tag(l->location)) {
-            int soul = soul_number(l->location);
-            if (told >= 3) more++;
-            else if (soul) { notice("Graffiti Soul %d: check sent", soul); told++; }
-            else { notice("Check: %s", l->name); told++; }
-        }
+        /* No notice for the check itself (user, 2026-12-22 21:31: no "Graffiti Soul N: check sent" or Mystery Tape
+         * lines): what it held shows as "You found your own ..." or "You sent ... to ...". */
     }
-    if (more) notice("And %d more checks", more);
     if (count) {
         rando_ap_send(send, count);
         if (g_burst) notice("Sent %d check%s this save has", count, count == 1 ? "" : "S");
@@ -1014,6 +1010,39 @@ static void track_publish(uint32_t now, int connected)
     rando_track_publish(&t);
 }
 
+/* ---- traps -------------------------------------------------------------------- */
+#define TRAP_SETTLE_MS    3000     /* skating in an area this long before a trap goes off (not straight out of a load) */
+#define TRAP_GAP_MS       2500     /* between two traps */
+static uint32_t g_skating_since, g_trap_at;
+
+/* Every frame: the traps under way, and the next trap item once you have been skating in an area for a moment (not in
+ * the Garage, a load or Corn's talk, not knocked out, and in this seed's save). */
+static void traps_frame(uint32_t now)
+{
+    uint32_t player = 0;
+    int active = 0, i, n;
+    if (g_save == SAVE_OK && game_loaded() && current_stage() > 0 && !rando_flow_busy()) {
+        player = player_object();
+        active = player && MEM32(player + 0xC44u) != 1;
+    }
+    if (!active) g_skating_since = 0;
+    else if (!g_skating_since) g_skating_since = now ? now : 1;
+    rando_traps_step(now, player, active);
+    if (!active || !g_live_ready || !g_progress_loaded || g_traps_done >= g_trap_items) return;
+    if (now - g_connected_at < SETTLE_MS || now - g_skating_since < TRAP_SETTLE_MS || now - g_trap_at < TRAP_GAP_MS) return;
+    for (i = n = 0; i < g_item_count; i++) {          /* the next trap of the list, in the order they came */
+        const RandoItem *k = item_kind(g_items[i]);
+        if (!k || k->kind != RANDO_ITEM_TRAP) continue;
+        if (n++ < g_traps_done) continue;
+        fprintf(stderr, "[RANDO] trap %d of %d: %s (item %d)\n", g_traps_done + 1, g_trap_items, rando_trap_name(k->arg), i);
+        rando_traps_fire(k->arg, player);
+        break;
+    }
+    g_traps_done++;
+    g_trap_at = now;
+    g_progress_dirty = 1;
+}
+
 void rando_checks_frame(int connected)
 {
     static int found[RANDO_LOCATIONS + 64];
@@ -1028,6 +1057,7 @@ void rando_checks_frame(int connected)
     if (__atomic_exchange_n(&g_use_save, 0, __ATOMIC_ACQ_REL)) {
         if (g_live_ready) use_save(); else notice("Connect to Archipelago first");
     }
+    traps_frame(now);
     track_publish(now, connected);
     if (!g_live_ready) { progress_save(); return; }
     if (!g_scan_now && now - g_last_scan < SCAN_MS) return;

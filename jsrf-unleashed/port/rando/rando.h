@@ -51,6 +51,18 @@ int  rando_checks_tower_asked(void);       /* Corn asked about the Tower by hims
 void rando_checks_set_tower_asked(void);
 void rando_checks_goal(const char *why);   /* the goal is done: told to the server once per session */
 
+/* rando_traps.c (Archipelago mode, game thread but rando_input_filter): what a trap item does. rando_checks.c sets
+ * them off one at a time while you skate in an area; the timed ones run only while you do (active). */
+enum { RANDO_TRAP_SPILL, RANDO_TRAP_RETIRED_1, RANDO_TRAP_LEAKY, RANDO_TRAP_BACKWARDS, RANDO_TRAP_BUTTERFINGERS,
+       RANDO_TRAP_SPEED_LIMIT, RANDO_TRAP_DEATHS_DOOR, RANDO_TRAPS };   /* the apworld's data.TRAP_NUMBERS; 1 was Bruised */
+const char *rando_trap_name(int trap);
+int  rando_traps_fire(int trap, uint32_t player);              /* now, on the live player object */
+void rando_traps_step(uint32_t now_ms, uint32_t player, int active);   /* every frame */
+int  rando_traps_running(void);                                /* a timed trap is under way */
+void rando_traps_cans_set(uint32_t player);                    /* the client itself changed the can count (a refill) */
+void rando_traps_reset(void);                                  /* every timed trap ends (another server or slot) */
+void rando_input_filter(unsigned port, unsigned short *buttons, unsigned char *analog, short *axes);   /* any thread */
+
 /* rando_flow.c (Archipelago mode, game thread): the New Game skip to the free-skate Garage. */
 void rando_flow_frame(uint32_t flow);
 int  rando_flow_busy(void);                /* Corn's flow is under way (a talk, a jump being made) */

@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.9a: traps (apworld v1.9a, JSRF Unleashed 0.6.11-ap3), 2026-12-22
+
+- Six trap items: Spray Can Spill (drop half your spray cans), Death's Door (health down to 1), Leaky Cans (20 s: cans
+  you pick up don't count), Backwards Day (15 s: left and right swapped), Butterfingers (15 s: jump and spray swap
+  buttons) and Speed Limit (15 s: top speed capped, no boost). None can cause a game over or a Death Link.
+- New options in a Traps panel: Traps By (Percent of Filler or Set Number), Trap Percent and Trap Count (both default
+  0: no traps), and Trap Mix: Equal (an even split between the six kinds) or Random Weights (a random weight for
+  each trap per seed, no trap more than a third of the traps, the mix listed in the spoiler). With 6 or more traps,
+  every trap shows up at least once.
+- The built-in client sets a trap off once you have been skating in an area for a moment, one at a time, and only once
+  (a restart or reconnect doesn't repeat it).
+- Quieter notices: no more "Graffiti Soul N: check sent" or "Check: ..." lines for your own checks. What a check held
+  still shows ("You found your own ...", "You sent ... to ..."), and so do checks held until an area's Unlock.
+- Release label v1.9a: seeds from this apworld warn when played on an older download (0.6.11-ap2 and before ignore
+  traps).
+
 ## Built-in client for JSRF Unleashed, alpha 2 (0.6.11-ap2), 2026-12-21
 
 New download: `JSRF-Unleashed-Archipelago-0.6.11-ap2-windows-x86_64.zip`. For seeds from the apworld v1.0a, as before.

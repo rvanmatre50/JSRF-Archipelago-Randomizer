@@ -1549,7 +1549,7 @@ static const RandoConnection k_rando_connections[] = {
 };
 #define RANDO_CONNECTIONS (sizeof k_rando_connections / sizeof k_rando_connections[0])
 #define RANDO_TOWER_PARENT 1   /* Shibuya Terminal: Gouji's Tower is entered from here */
-#define RANDO_RELEASE "1.0a"
+#define RANDO_RELEASE "1.9a"
 typedef struct { uint8_t bit; int64_t location; const char *name; } RandoSoulCheck;
 static const RandoSoulCheck k_rando_soul_checks[] = {
     {   4, 7450000, "Dogenzaka Hill - Soul - Rooftop after the first two tags" },
@@ -2500,8 +2500,8 @@ static const uint32_t k_rando_area_souls[RANDO_AREA_COUNT][8] = {   /* soul bits
     { 0x06000000, 0x00600000, 0x00020000, 0x00003000, 0x00000300, 0x00000000, 0x00000000, 0x00000000 },   /* Sky Dinosaurian Square */
 };
 enum { RANDO_ITEM_OTHER, RANDO_ITEM_AREA, RANDO_ITEM_CHAR, RANDO_ITEM_SOUL, RANDO_ITEM_CANS, RANDO_ITEM_HEALTH,
-       RANDO_ITEM_TOWER, RANDO_ITEM_TAPE };
-/* arg: area index or character id; flags: the item's classification as the server sends it (Item.flags:
+       RANDO_ITEM_TOWER, RANDO_ITEM_TAPE, RANDO_ITEM_TRAP };
+/* arg: area index, character id or trap; flags: the item's classification as the server sends it (Item.flags:
  * 1 progression, 2 useful, 4 trap) */
 typedef struct { int64_t item; uint8_t kind, arg, flags; } RandoItem;
 static const RandoItem k_rando_items[] = {
@@ -2522,6 +2522,12 @@ static const RandoItem k_rando_items[] = {
     { 7450900, RANDO_ITEM_SOUL, 0, 1 },   /* Graffiti Soul */
     { 7451000, RANDO_ITEM_CANS, 0, 0 },   /* Spray Can Refill */
     { 7451001, RANDO_ITEM_HEALTH, 0, 0 },   /* Health Refill */
+    { 7451100, RANDO_ITEM_TRAP, 0, 4 },   /* Spray Can Spill */
+    { 7451102, RANDO_ITEM_TRAP, 2, 4 },   /* Leaky Cans */
+    { 7451103, RANDO_ITEM_TRAP, 3, 4 },   /* Backwards Day */
+    { 7451104, RANDO_ITEM_TRAP, 4, 4 },   /* Butterfingers */
+    { 7451105, RANDO_ITEM_TRAP, 5, 4 },   /* Speed Limit */
+    { 7451106, RANDO_ITEM_TRAP, 6, 4 },   /* Death's Door */
     { 7452000, RANDO_ITEM_CHAR, 0, 2 },   /* Beat */
     { 7452001, RANDO_ITEM_CHAR, 1, 2 },   /* Corn */
     { 7452002, RANDO_ITEM_CHAR, 2, 2 },   /* Gum */

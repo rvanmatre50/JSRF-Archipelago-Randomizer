@@ -1,16 +1,15 @@
-"""Write jsrf-unleashed/port/rando/rando_tables.h from the JSRF apworld (jsrf/data.py and jsrf/game.py), so the
-built-in client finds checks and hands out items from the same source as the apworld and its external client.
+"""Archipelago fork: write port/rando/rando_tables.h from the JSRF apworld (its data.py and game.py), so the engine
+finds checks and hands out items from the same source as the apworld and its old external client.
 
-Run it with an Archipelago source checkout (0.6.x) that has this repository's world installed (the jsrf folder in its
-worlds/, or jsrf.apworld in its custom_worlds/), from that checkout's Python environment:
+Run it with an Archipelago source checkout (0.6.x) that has the JSRF world installed (the jsrf folder in its worlds/,
+or jsrf.apworld in its custom_worlds/), from that checkout's Python environment:
 
-    python jsrf-unleashed/gen_tables.py --archipelago /path/to/Archipelago jsrf-unleashed/port/rando/rando_tables.h
+    python tools/archipelago/gen_tables.py --archipelago /path/to/Archipelago port/rando/rando_tables.h
 
-Rerun it whenever the apworld's locations or items change, then apply the folder to a clean JSRF Unleashed tree again
-(or copy rando_tables.h into its port/rando/) and rebuild the engine."""
+Rerun it whenever the apworld's locations or items change, and rebuild the engine."""
 import argparse, os, sys
 _p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-_p.add_argument("out", help="the header to write (jsrf-unleashed/port/rando/rando_tables.h)")
+_p.add_argument("out", help="the header to write (port/rando/rando_tables.h)")
 _p.add_argument("--archipelago", default=os.environ.get("ARCHIPELAGO_DIR"),
                 help="the Archipelago source checkout (default: $ARCHIPELAGO_DIR)")
 _a = _p.parse_args()
@@ -232,11 +231,14 @@ for name, iid in sorted(items.items(), key=lambda kv: kv[1]):
         kinds.append((iid, "RANDO_ITEM_TOWER", 0, name))
     elif D.area_of_tape_item(iid) is not None:
         kinds.append((iid, "RANDO_ITEM_TAPE", areas.index(D.area_of_tape_item(iid)), name))
+    elif name in getattr(D, "TRAP_ITEMS", ()):     # arg: the trap's number (rando.h RANDO_TRAP_*, data.TRAP_NUMBERS)
+        number = D.TRAP_NUMBERS[name] if hasattr(D, "TRAP_NUMBERS") else D.TRAP_ITEMS.index(name)
+        kinds.append((iid, "RANDO_ITEM_TRAP", number, name))
     else:
         kinds.append((iid, "RANDO_ITEM_OTHER", 0, name))
 L.append("enum { RANDO_ITEM_OTHER, RANDO_ITEM_AREA, RANDO_ITEM_CHAR, RANDO_ITEM_SOUL, RANDO_ITEM_CANS, RANDO_ITEM_HEALTH,")
-L.append("       RANDO_ITEM_TOWER, RANDO_ITEM_TAPE };")
-L.append("/* arg: area index or character id; flags: the item's classification as the server sends it (Item.flags:")
+L.append("       RANDO_ITEM_TOWER, RANDO_ITEM_TAPE, RANDO_ITEM_TRAP };")
+L.append("/* arg: area index, character id or trap; flags: the item's classification as the server sends it (Item.flags:")
 L.append(" * 1 progression, 2 useful, 4 trap) */")
 L.append("typedef struct { int64_t item; uint8_t kind, arg, flags; } RandoItem;")
 L.append("static const RandoItem k_rando_items[] = {")

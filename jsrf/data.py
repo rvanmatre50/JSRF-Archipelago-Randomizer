@@ -136,13 +136,25 @@ CREDITS_MISSION_ID = (8 << 16) | 899
 # Release label (user, 2026-11-19 20:40: "v1.0a for Alpha ... v1.0b for Beta ... then v1.0"). Archipelago's own world
 # version (archipelago.json "world_version") must be plain numbers, so it stays 1.0.0 and this label is what players see.
 # The seed carries it in slot data, and the client warns when the seed was made with another release.
-RELEASE = "1.0a"
+RELEASE = "1.9a"
 SOUL_ITEM = "Graffiti Soul"
 
 # Filler (user, 2026-11-17: refills). The client fills the live player's spray cans / health to their max (game.py refill).
 SPRAY_REFILL = "Spray Can Refill"
 HEALTH_REFILL = "Health Refill"
 FILLER_ITEMS = [SPRAY_REFILL, HEALTH_REFILL]
+
+# Traps (user, 2026-12-22: "Spray Can Spill", "Bruised", "Leaky Cans", "Backwards Day", "Butterfingers", "Speed Limit";
+# 21:00 "Death's Door", health down to 1; 21:30 Bruised, half your health, taken out before the release).
+# They take the place of some refills (Traps By); the engine waits until you are skating in an area to set one off.
+# Item id = BASE_ID + TRAP_ITEM_OFFSET + the trap's number below, which is also the engine's trap number (rando.h
+# RANDO_TRAP_*). Numbers are never reused: 1 was Bruised.
+TRAP_ITEM_OFFSET = 1_100
+TRAP_NUMBERS = {"Spray Can Spill": 0, "Leaky Cans": 2, "Backwards Day": 3, "Butterfingers": 4, "Speed Limit": 5,
+                "Death's Door": 6}
+TRAP_ITEMS = list(TRAP_NUMBERS)
+# Trap Mix (trap_weighting): Equal splits a seed's traps evenly between them (user, 2026-12-22 06:54), Random Weights gives each
+# trap a weight from 1 to 100 rolled for the seed (user, 08:15), no trap above a third of them (08:31; __init__.py).
 
 
 class LocData(NamedTuple):

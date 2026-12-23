@@ -30,10 +30,10 @@ index dcbe98d..92f7c38 100644
 +
  Contributors to xboxrecomp itself are credited in CONTRIBUTORS.md.
 diff --git a/port/CMakeLists.txt b/port/CMakeLists.txt
-index 65b07e8..0637227 100644
+index 65b07e8..fcb3a09 100644
 --- a/port/CMakeLists.txt
 +++ b/port/CMakeLists.txt
-@@ -208,6 +208,26 @@ file(WRITE "${JSRF_SEED_C}.new"
+@@ -208,6 +208,27 @@ file(WRITE "${JSRF_SEED_C}.new"
      "const size_t jsrf_shader_seed_len = ${_jsrf_seed_len};\n")
  configure_file("${JSRF_SEED_C}.new" "${JSRF_SEED_C}" COPYONLY)
  target_sources(jsrf_recomp PRIVATE "${JSRF_SEED_C}")
@@ -49,7 +49,8 @@ index 65b07e8..0637227 100644
 +if(JSRF_APCPP_DIR)
 +    enable_language(CXX)
 +    add_subdirectory("${JSRF_APCPP_DIR}" "${CMAKE_BINARY_DIR}/apcpp")
-+    target_sources(jsrf_recomp PRIVATE rando/rando_ap.cpp rando/rando_checks.c rando/rando_flow.c rando/rando_track.c)
++    target_sources(jsrf_recomp PRIVATE rando/rando_ap.cpp rando/rando_checks.c rando/rando_flow.c rando/rando_track.c
++                                       rando/rando_traps.c)
 +    if(WIN32)   # the tracker window (Archipelago > Tracker..., F4)
 +        target_sources(jsrf_recomp PRIVATE rando/rando_tracker_view.c rando/rando_tracker_win.c)
 +    endif()
@@ -90,6 +91,28 @@ index 0797bdc..8ac1fd5 100644
 +    sub_00039E80_gen();
 +    rando_soul_picked(soul, had);
 +}
+diff --git a/src/input/xinput_device.c b/src/input/xinput_device.c
+index 31d94e9..1391d3c 100644
+--- a/src/input/xinput_device.c
++++ b/src/input/xinput_device.c
+@@ -591,6 +591,17 @@ DWORD xbox_InputGetState(DWORD dwPort, XBOX_INPUT_STATE *pState)
+     if (!g_controller_connected[dwPort])
+         fprintf(stderr, "[PAD] controller %u connected\n", (unsigned)dwPort);
+     g_controller_connected[dwPort] = TRUE;
++    /* Archipelago fork: a trap item may change what the game sees (port/rando/rando_traps.c; weak: not linked
++     * without the Archipelago client). */
++    {
++        extern void rando_input_filter(unsigned port, unsigned short *buttons, unsigned char *analog, short *axes)
++            __attribute__((weak));
++        if (rando_input_filter) {
++            unsigned short b = (unsigned short)out;
++            rando_input_filter((unsigned)dwPort, &b, analog, axes);
++            out = b;
++        }
++    }
+     pState->dwPacketNumber = ++g_packet[dwPort];
+     pState->Gamepad.wButtons = out;
+     pState->Gamepad.bAnalogButtons[XBOX_BUTTON_A]        = analog[0];
 diff --git a/src/kernel/kernel_bridge.c b/src/kernel/kernel_bridge.c
 index eb4a23e..bb8e31e 100644
 --- a/src/kernel/kernel_bridge.c

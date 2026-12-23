@@ -8,7 +8,7 @@ from worlds.generic.Rules import add_rule
 from worlds.LauncherComponents import Component, Type, components, icon_paths, launch_subprocess
 
 from .data import (AREAS, AREA_LOCATIONS, BASE_ID, CHARACTER_ITEMS, CHARACTER_UNLOCKS, CHARACTERS, CONNECTIONS, FILLER_ITEMS,
-                   START_CHARACTERS, RELEASE,
+                   START_CHARACTERS, RELEASE, TRAP_ITEMS, TRAP_ITEM_OFFSET, TRAP_NUMBERS,
                    GAME_NAME, GARAGE, SOUL_ITEM, STARTING_AREAS, TAG_SPOTS, TOWER, TAG_AREAS, TAG_REGION, EXPO,
                    CHARACTER_PLACE, tag_areas_of_region,
                    TOWER_PARENT, TOWER_UNLOCK, LocData,
@@ -70,6 +70,47 @@ class JSRFLocation(Location):
     game = GAME_NAME
 
 
+TRAP_MAX_SHARE = 1 / 3      # Trap Mix Random Weights: no trap more than a third of the traps (user, 2026-12-22)
+
+
+def trap_shares(weights, cap):
+    """Shares (summing to 1) in proportion to weights, none above cap: a share over it is held at cap and what is left
+    is shared out by the other weights, again until none is over."""
+    shares = [w / sum(weights) for w in weights]
+    held = set()
+    while True:
+        over = [i for i, x in enumerate(shares) if i not in held and x > cap + 1e-9]
+        if not over:
+            return shares
+        held.update(over)
+        free = [i for i in range(len(weights)) if i not in held]
+        left = 1 - cap * len(held)
+        total = sum(weights[i] for i in free)
+        for i in held:
+            shares[i] = cap
+        for i in free:
+            shares[i] = left * weights[i] / total
+
+
+def trap_counts(total, shares, cap):
+    """total split by shares into whole numbers, none above a cap share of total (at least 1, so a handful of traps
+    still fits). With at least one trap per kind, every kind gets one first (user, 2026-12-22 08:35) and the rest goes
+    by the shares, the largest remainders rounding up; with fewer, the largest shares get one each."""
+    most = max(1, int(total * cap + 1e-9))
+    base = 1 if total >= len(shares) else 0
+    rest = total - base * len(shares)
+    exact = [rest * x for x in shares]
+    counts = [base + min(most - base, int(e)) for e in exact]
+    order = sorted(range(len(shares)), key=lambda i: (exact[i] - int(exact[i]), shares[i]), reverse=True)
+    while sum(counts) < total:
+        room = [i for i in order if counts[i] < most]
+        if not room:                       # cannot happen with six traps; never loop for ever
+            break
+        for i in room[:total - sum(counts)]:
+            counts[i] += 1
+    return counts
+
+
 class JSRFWebWorld(WebWorld):
     theme = "partyTime"
     # docs/en_Jet Set Radio Future.md is the game page; docs/setup_en.md the setup guide (both in the apworld).
@@ -90,6 +131,8 @@ ITEM_IDS[TOWER_UNLOCK] = BASE_ID + 500
 ITEM_IDS[SOUL_ITEM] = BASE_ID + 900
 for _i, _n in enumerate(FILLER_ITEMS):
     ITEM_IDS[_n] = BASE_ID + 1000 + _i
+for _n in TRAP_ITEMS:
+    ITEM_IDS[_n] = BASE_ID + TRAP_ITEM_OFFSET + TRAP_NUMBERS[_n]
 for _c in CHARACTER_ITEMS:
     ITEM_IDS[character_item_name(_c)] = character_item_id(_c)
 for _a in AREAS:
@@ -148,7 +191,8 @@ class JSRFWorld(World):
     location_name_groups = LOCATION_GROUPS
     item_name_groups = {"Area Unlocks": {unlock_name(a) for a in AREAS},
                         "Characters": {character_item_name(c) for c in CHARACTER_ITEMS},
-                        "Mystery Tapes": {tape_item_name(a) for a in AREAS}}
+                        "Mystery Tapes": {tape_item_name(a) for a in AREAS},
+                        "Traps": set(TRAP_ITEMS)}
 
     def _included(self, loc: LocData) -> bool:
         if loc.kind == "tape":
@@ -187,11 +231,55 @@ class JSRFWorld(World):
         cls = (ItemClassification.progression if name.endswith(" Unlock")
                or name in self.item_name_groups["Mystery Tapes"]
                else ItemClassification.useful if name in self.item_name_groups["Characters"]
+               else ItemClassification.trap if name in TRAP_ITEMS
                else ItemClassification.filler)
         return JSRFItem(name, cls, self.item_name_to_id[name], self.player)
 
+    def _trap_shares(self):
+        """Trap Mix Random Weights: each trap's share of the traps, from a weight of 1 to 100 rolled once for this seed,
+        with no share above a third (user, 2026-12-22 08:31): a share over it is held at a third and the rest shared
+        out by the other weights. Kept for the spoiler."""
+        if not hasattr(self, "trap_shares"):
+            self.trap_weights = [self.random.randint(1, 100) for _ in TRAP_ITEMS]
+            self.trap_shares = trap_shares(self.trap_weights, TRAP_MAX_SHARE)
+        return self.trap_shares
+
+    def _trap_names(self, count: int):
+        """count traps. Trap Mix Equal: split evenly between the kinds, every kind the same number of times, the few left
+        over going to different kinds picked at random. Random Weights: split by this seed's shares, no kind more than
+        a third of them, and every kind at least once when there are at least as many traps as kinds."""
+        if self.options.trap_weighting.value == 1:
+            self.trap_counts = trap_counts(count, self._trap_shares(), TRAP_MAX_SHARE)
+            return [name for name, n in zip(TRAP_ITEMS, self.trap_counts) for _ in range(n)]
+        whole, rest = divmod(count, len(TRAP_ITEMS))
+        return TRAP_ITEMS * whole + self.random.sample(TRAP_ITEMS, rest)
+
+    def _trap_total(self, filler_slots: int) -> int:
+        """How many of the pool's filler slots become traps: Trap Percent of them (rounded) or Trap Count (at most every
+        filler slot, with a warning), as Traps By says."""
+        if self.options.trap_mode.value == 1:
+            wanted = self.options.trap_count.value
+            if wanted > filler_slots:
+                logging.warning(f"JSRF ({self.player_name}): Trap Count lowered from {wanted} to {filler_slots}, the "
+                                f"filler slots left with the enabled locations.")
+            return min(wanted, filler_slots)
+        return (filler_slots * self.options.trap_percent.value + 50) // 100
+
     def get_filler_item_name(self) -> str:
+        # Filler asked for outside create_items (item links and the like): a refill, or with Traps By percent, a trap
+        # Trap Percent of the time.
+        if self.options.trap_mode.value == 0 and self.random.randrange(100) < self.options.trap_percent.value:
+            if self.options.trap_weighting.value == 1:
+                return self.random.choices(TRAP_ITEMS, weights=self._trap_shares())[0]
+            return self.random.choice(TRAP_ITEMS)
         return self.random.choice(FILLER_ITEMS)
+
+    def write_spoiler(self, spoiler_handle) -> None:
+        if getattr(self, "trap_shares", None):
+            counts = getattr(self, "trap_counts", None) or [0] * len(TRAP_ITEMS)
+            mix = ", ".join(f"{n} {c} ({round(100 * x)}%, weight {w})"
+                            for n, c, x, w in zip(TRAP_ITEMS, counts, self.trap_shares, self.trap_weights))
+            spoiler_handle.write(f"\nJSRF trap mix ({self.player_name}, Random Weights): {mix}\n")
 
     def create_regions(self) -> None:
         self.created: Set[str] = set()
@@ -307,8 +395,11 @@ class JSRFWorld(World):
             self.multiworld.push_precollected(self.create_item(character_item_name(c)))
         pool += [self.create_item(character_item_name(c)) for c in in_pool]
         pool += [self.create_item(SOUL_ITEM) for _ in range(souls)]
-        while len(pool) < len(self.created):
-            pool.append(self.create_item(self.get_filler_item_name()))
+        # The rest is filler: traps (Traps By, Trap Percent or Trap Count; an even split of the kinds), then refills.
+        filler_slots = len(self.created) - len(pool)
+        traps = self._trap_total(filler_slots)
+        pool += [self.create_item(name) for name in self._trap_names(traps)]
+        pool += [self.create_item(self.random.choice(FILLER_ITEMS)) for _ in range(filler_slots - traps)]
         self.multiworld.itempool += pool
 
     def set_rules(self) -> None:

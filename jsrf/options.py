@@ -148,6 +148,30 @@ class JetRanksNeeded(Range):
     default = 39
 
 
+class TrapMode(NamedChoice):
+    option_percent_of_filler = 0
+    option_set_number = 1
+    default = 0
+
+
+class TrapPercent(Range):
+    range_start = 0
+    range_end = 100
+    default = 0
+
+
+class TrapCount(Range):
+    range_start = 0
+    range_end = 500
+    default = 0
+
+
+class TrapWeighting(NamedChoice):
+    option_equal = 0
+    option_random_weights = 1
+    default = 0
+
+
 # Every JSRF option by its YAML key, in the order used when the layout file is missing or leaves one out.
 OPTION_CLASSES: Dict[str, Type[Option]] = {
     "goal": Goal,
@@ -165,6 +189,10 @@ OPTION_CLASSES: Dict[str, Type[Option]] = {
     "include_jet_ranks": IncludeJetRanks,
     "character_unlocks": CharacterUnlocks,
     "death_link": JSRFDeathLink,
+    "trap_mode": TrapMode,
+    "trap_percent": TrapPercent,
+    "trap_count": TrapCount,
+    "trap_weighting": TrapWeighting,
 }
 
 
