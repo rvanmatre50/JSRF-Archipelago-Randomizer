@@ -4,7 +4,7 @@ An [Archipelago](https://archipelago.gg) randomizer for Jet Set Radio Future, pl
 [JSRF Unleashed](https://github.com/JuMatt/JetSetRadioFuture-Unleashed) with the Archipelago client built into the game:
 connect from the game's own menu and play, with nothing running beside it.
 
-**Current release:** v1.9a: the apworld v1.9a with JSRF Unleashed 0.6.11-ap3 (traps). Windows only.
+**Current release:** v1.8a: the apworld v1.8a with JSRF Unleashed 0.6.11-ap3 (traps). Windows only.
 
 ## What it does
 
