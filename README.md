@@ -4,7 +4,8 @@ An [Archipelago](https://archipelago.gg) randomizer for Jet Set Radio Future, pl
 [JSRF Unleashed](https://github.com/JuMatt/JetSetRadioFuture-Unleashed) with the Archipelago client built into the game:
 connect from the game's own menu and play, with nothing running beside it.
 
-**Current release:** v1.8a: the apworld v1.8a with JSRF Unleashed 0.6.11-ap3 (traps). Windows only.
+**Current release:** v1.9a: the apworld v1.9a with JSRF Unleashed 0.6.11-ap4 (the Auto Boost trap, Custom Graffiti
+and crash fixes). Windows only.
 
 ## What it does
 
@@ -45,6 +46,7 @@ arrives, and what you find in the city is sent out to the multiworld.
 | --- | --- |
 | Spray Can Spill | you drop half of your spray cans |
 | Death's Door | your health goes down to 1 |
+| Auto Boost | you boost off whether you like it or not, burning 10 spray cans (all of them if you have fewer) |
 | Leaky Cans | for 20 seconds, spray cans you pick up don't count |
 | Backwards Day | for 15 seconds, left and right are swapped |
 | Butterfingers | for 15 seconds, jump and spray swap buttons |
@@ -52,7 +54,7 @@ arrives, and what you find in the city is sent out to the multiworld.
 
 - **How many:** **Traps By** picks Percent of Filler (**Trap Percent**, 0–100) or Set Number (**Trap Count**, 0–500).
 - **Which:** **Trap Mix** is Equal (an even split) or Random Weights (a random weight per trap for each seed, no trap
-  more than a third of the traps, the mix in the spoiler log). With 6 or more traps, every trap shows up at least once.
+  more than a third of the traps, the mix in the spoiler log). With 7 or more traps, every trap shows up at least once.
 - **In the game:** a trap waits until you have been skating in an area for a moment, then they go off one at a time.
   The timers only run while you skate in an area. No trap can cause a game over or a Death Link, and none goes off twice,
   even after a restart.
@@ -62,7 +64,7 @@ arrives, and what you find in the city is sent out to the multiworld.
 - **Windows 10 or 11, 64-bit,** with graphics drivers for OpenGL 3.3.
 - **Your own copy of Jet Set Radio Future (USA):** the game's files, or a disc image of it. Nothing from the game is in
   this repository or its downloads.
-- **The download:** `JSRF-Unleashed-Archipelago-0.6.11-ap3-windows-x86_64.zip` from this repository's **Releases**
+- **The download:** `JSRF-Unleashed-Archipelago-0.6.11-ap4-windows-x86_64.zip` from this repository's **Releases**
   page. It is a complete JSRF Unleashed with the client inside, so you don't install JSRF Unleashed first.
 - **To make your options file and generate:** [Archipelago](https://github.com/ArchipelagoMW/Archipelago/releases/latest)
   0.6.8 or newer with `jsrf.apworld` (also on the **Releases** page).
@@ -134,7 +136,19 @@ it.
   - **amber:** found in the game, waiting for its area's Unlock;
   - **grey:** done.
 
-**Always on top** keeps it over the game, also in full screen. It updates by itself and remembers its place.
+**Always on top** keeps it over the game, also in full screen. It updates by itself and remembers its place. While
+the game is paused or loading it says **Waiting for the game** and keeps showing what it last had.
+
+### Custom Graffiti
+
+**Archipelago › Custom Graffiti…** puts your own pictures on the game's graffiti designs: all five sizes (SS and S
+128 × 128, M 384 × 256, L 512 × 256, XL 1024 × 256), 28 designs each.
+- Click a design, then **Choose picture…**, or double-click it, or drop a picture file onto it. PNG, JPEG, BMP, GIF and
+  TGA work; a PNG's transparent parts stay transparent.
+- **Fit** shows the whole picture; **Fill** crops it to cover the design. **Use the game's own** puts the original back.
+- Then choose that design in the Garage's graffiti menu.
+- Your game files are never changed: your pictures are kept in the `graffiti` folder next to the settings. Only your
+  game shows them.
 
 ### Not in the game (yet)
 
@@ -144,8 +158,9 @@ it.
 
 ## Reporting a problem
 
-Open an issue, say what happened, and attach `last-run.log`. It is beside **JSRF Unleashed.exe** if you keep the
-settings in its own folder, and in `%LOCALAPPDATA%\JSRF Unleashed` otherwise.
+Open an issue, say what happened, and attach `last-run.log` and the `logs` folder (your earlier runs). They are beside
+**JSRF Unleashed.exe** if you keep the settings in its own folder, and in `%LOCALAPPDATA%\JSRF Unleashed` otherwise.
+Each start moves the last run into `logs` and only the newest five are kept, so send them soon after a problem.
 
 ## Building from source
 

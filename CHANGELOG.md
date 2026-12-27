@@ -1,6 +1,28 @@
 # Changelog
 
-## v1.9a: traps (apworld v1.9a, JSRF Unleashed 0.6.11-ap3), 2026-12-22
+## v1.9a: Auto Boost, Custom Graffiti and crash fixes (JSRF Unleashed 0.6.11-ap4), 2026-12-27
+
+- A seventh trap, Auto Boost: you boost off (the game's own boost, as if you had pressed B) and burn 10 spray cans, or
+  all of them if you have fewer. It boosts even with no cans. Trap Mix now splits between seven kinds; with 7 or more
+  traps, every trap shows up at least once.
+- Custom Graffiti: **Archipelago › Custom Graffiti…** puts your own pictures on any of the game's graffiti designs (five
+  sizes, 28 designs each; PNG, JPEG, BMP, GIF or TGA; Fit or Fill). The game reads them in its own formats, and your
+  game files are never changed.
+- Fixed: the crash after the credits that follow Gouji. The game adds 1 to the story chapter when the credits end, and
+  the client keeps the chapter at 9 for Roboy's Test Runs, so the game went looking for a chapter 10. The chapter is now
+  8 while the credits run, and the game takes its own way into the free-skate chapter.
+- Fixed: the crash after swapping to a character by talking to them in the Garage (seen with Love Shockers). The game
+  asked for a stage that isn't on the disc; in the free-skate Garage such a request now gets the Garage's own stage.
+- Fixed: a crash while scrolling quickly through the character select. The game reads a little past memory it has just
+  freed, and the engine now makes freed memory read-only instead of off-limits.
+- The tracker no longer says "Not connected" while the game is paused or loading. It says "Waiting for the game" and
+  keeps showing what it had.
+- The setup guide and the game page inside the apworld now describe the built-in client.
+- To report a problem, send `last-run.log` and the `logs` folder.
+- Use this apworld with the 0.6.11-ap4 download. The v1.8a files also carry the label 1.9a inside, so the version check
+  can't tell them apart: update both.
+
+## v1.8a: traps (JSRF Unleashed 0.6.11-ap3), 2026-12-22
 
 - Six trap items: Spray Can Spill (drop half your spray cans), Death's Door (health down to 1), Leaky Cans (20 s: cans
   you pick up don't count), Backwards Day (15 s: left and right swapped), Butterfingers (15 s: jump and spray swap
@@ -13,8 +35,8 @@
   (a restart or reconnect doesn't repeat it).
 - Quieter notices: no more "Graffiti Soul N: check sent" or "Check: ..." lines for your own checks. What a check held
   still shows ("You found your own ...", "You sent ... to ..."), and so do checks held until an area's Unlock.
-- Release label v1.9a: seeds from this apworld warn when played on an older download (0.6.11-ap2 and before ignore
-  traps).
+- Seeds from this apworld warn when played on an older download (0.6.11-ap2 and before ignore traps). Its files carry
+  the label 1.9a inside.
 
 ## Built-in client for JSRF Unleashed, alpha 2 (0.6.11-ap2), 2026-12-21
 

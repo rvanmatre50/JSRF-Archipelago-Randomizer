@@ -266,6 +266,70 @@ Jet Set Radio Future:
     recruits: 50
     all: 0
 
+  #########
+  # Traps #
+  #########
+  trap_mode:
+    # How the number of traps is set. Traps take the place of filler (Spray Can
+    # and Health Refills), mixed as Trap Mix says. The seven: Spray Can Spill
+    # (drop half your cans), Death's Door (health down to 1), Auto Boost (a boost
+    # that burns 10 cans), Leaky Cans (20 s: cans you pick up don't count),
+    # Backwards Day (15 s: left and right swapped), Butterfingers (15 s: jump
+    # and spray swapped) and Speed Limit (15 s: top speed capped, no boost).
+    # They wait until you are skating in
+    # an area and never cause a game over.
+    # 
+    # **Percent of Filler:** Trap Percent of the filler becomes traps.
+    # 
+    # **Set Number:** exactly Trap Count traps (fewer if there are not that
+    # many filler slots, with a warning).
+    percent_of_filler: 50
+    set_number: 0
+
+  trap_percent:
+    # Traps By Percent of Filler: the percent of filler items that become
+    # traps, rounded. 50 with 300 filler slots is 150 traps.
+    # 
+    # **0** (the default): no traps.
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 0
+    # Maximum value is 100
+    0: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-0-100: 0 # random value between 0 and 100
+
+  trap_count:
+    # Traps By Set Number: how many traps (0-500). Lowered to the number of
+    # filler slots if there are fewer, with a warning.
+    # 
+    # **0** (the default): no traps.
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 0
+    # Maximum value is 500
+    0: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-0-500: 0 # random value between 0 and 500
+
+  trap_weighting:
+    # How the traps are shared between the seven kinds. With 7 or more traps,
+    # every trap shows up at least once.
+    # 
+    # **Equal** (the default): an even split, every trap the same number of
+    # times (give or take one).
+    # 
+    # **Random Weights:** each trap gets a random weight for the seed, so one
+    # seed may have lots of Speed Limits and the next lots of Leaky Cans. No
+    # trap is ever more than a third of the traps. The mix is in the spoiler
+    # log.
+    equal: 50
+    random_weights: 0
+
   ###########################
   # Item & Location Options #
   ###########################
