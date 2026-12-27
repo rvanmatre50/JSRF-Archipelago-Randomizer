@@ -145,13 +145,14 @@ HEALTH_REFILL = "Health Refill"
 FILLER_ITEMS = [SPRAY_REFILL, HEALTH_REFILL]
 
 # Traps (user, 2026-12-22: "Spray Can Spill", "Bruised", "Leaky Cans", "Backwards Day", "Butterfingers", "Speed Limit";
-# 21:00 "Death's Door", health down to 1; 21:30 Bruised, half your health, taken out before the release).
+# 21:00 "Death's Door", health down to 1; 21:30 Bruised, half your health, taken out before the release; 2026-12-24
+# 07:20 a forced boost that burns 10 spray cans, named "Auto Boost" by the user on 2026-12-27).
 # They take the place of some refills (Traps By); the engine waits until you are skating in an area to set one off.
 # Item id = BASE_ID + TRAP_ITEM_OFFSET + the trap's number below, which is also the engine's trap number (rando.h
 # RANDO_TRAP_*). Numbers are never reused: 1 was Bruised.
 TRAP_ITEM_OFFSET = 1_100
 TRAP_NUMBERS = {"Spray Can Spill": 0, "Leaky Cans": 2, "Backwards Day": 3, "Butterfingers": 4, "Speed Limit": 5,
-                "Death's Door": 6}
+                "Death's Door": 6, "Auto Boost": 7}
 TRAP_ITEMS = list(TRAP_NUMBERS)
 # Trap Mix (trap_weighting): Equal splits a seed's traps evenly between them (user, 2026-12-22 06:54), Random Weights gives each
 # trap a weight from 1 to 100 rolled for the seed (user, 08:15), no trap above a third of them (08:31; __init__.py).

@@ -104,7 +104,7 @@ def trap_counts(total, shares, cap):
     order = sorted(range(len(shares)), key=lambda i: (exact[i] - int(exact[i]), shares[i]), reverse=True)
     while sum(counts) < total:
         room = [i for i in order if counts[i] < most]
-        if not room:                       # cannot happen with six traps; never loop for ever
+        if not room:                       # cannot happen with seven traps; never loop for ever
             break
         for i in room[:total - sum(counts)]:
             counts[i] += 1
