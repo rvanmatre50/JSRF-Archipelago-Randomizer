@@ -557,6 +557,13 @@ void rando_file_open(uint32_t token, const char *path, uint32_t len)
 {
     int i, id;
     if (!path || !token) return;
+    if (rando_graffiti_open(token, path, len)) {                /* a graffiti design (rando_graffiti.c) */
+        lock();
+        for (i = 0; i < OPEN_MAX; i++)
+            if (g_open[i].token == token) g_open[i].token = 0;  /* a token reused without a close we saw */
+        unlock();
+        return;
+    }
     for (id = 0; id < VF_COUNT; id++)
         if (ends_with_ci(path, len, k_vf_tail[id])) break;
     if (id == VF_COUNT && is_area_mission(path, len)) id = VF_TAPES;
@@ -577,6 +584,7 @@ void rando_file_read(uint32_t token, int64_t pos, void *buf, uint32_t got)
     int64_t at = 0;
     uint32_t len = 0;
     if (!token || !buf || !got) return;
+    if (rando_graffiti_read(token, pos, buf, got)) return;
     lock();
     for (i = 0; i < OPEN_MAX; i++)
         if (g_open[i].token == token) { hit = i; break; }
@@ -618,6 +626,7 @@ void rando_file_close(uint32_t token)
 {
     int i;
     if (!token) return;
+    rando_graffiti_close(token);
     lock();
     for (i = 0; i < OPEN_MAX; i++)
         if (g_open[i].token == token) g_open[i].token = 0;

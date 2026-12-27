@@ -25,7 +25,9 @@ static HWND g_hwnd;                 /* the tracker window, NULL when closed (wri
 static int g_running;               /* its thread is running */
 static HICON g_icon;
 static RandoTrack g_t;
-static unsigned g_serial;
+static unsigned g_serial, g_open_serial;   /* the snapshot taken when the window opened may be an old one */
+static DWORD g_fresh_at;
+static int g_had_fresh;
 static RtView g_view;
 static RtItem g_items[MAX_ITEMS];
 static int g_nitems;
@@ -220,9 +222,22 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         rando_track_want(1);
         SetTimer(h, 1, TIMER_MS, NULL);
         return 0;
-    case WM_TIMER:
-        if (rando_track_take(&g_t, &g_serial)) { update_title(h); InvalidateRect(h, NULL, FALSE); }
+    case WM_TIMER: {
+        static int was_waiting = -1;
+        DWORD tick = GetTickCount();
+        if (rando_track_take(&g_t, &g_serial)) {
+            g_fresh_at = tick;
+            g_view.waiting = RT_WAIT_NO;
+            update_title(h);
+            InvalidateRect(h, NULL, FALSE);
+        } else {
+            g_view.waiting = !g_had_fresh ? RT_WAIT_NONE_YET
+                           : tick - g_fresh_at > RT_STALE_MS ? RT_WAIT_STALE : RT_WAIT_NO;
+        }
+        if (g_serial != g_open_serial) g_had_fresh = 1;
+        if (g_view.waiting != was_waiting) { was_waiting = g_view.waiting; InvalidateRect(h, NULL, FALSE); }
         return 0;
+    }
     case WM_ERASEBKGND:
         return 1;
     case WM_PAINT:
@@ -320,6 +335,12 @@ static DWORD WINAPI tracker_thread(LPVOID unused)
     prefs_load();
     memset(&g_t, 0, sizeof g_t);
     g_serial = 0;
+    g_had_fresh = 0;
+    g_view.waiting = RT_WAIT_NONE_YET;
+    { RandoTrack old; unsigned s0 = 0;              /* an old snapshot from an earlier window: shown, but not fresh */
+      if (rando_track_take(&old, &s0) && old.serial) { g_t = old; g_serial = s0; } }
+    g_open_serial = g_serial;
+    g_fresh_at = GetTickCount();
     g_title_slot[0] = 1;                           /* the first snapshot sets the title */
     { HDC dc = GetDC(NULL); dpi = (UINT)GetDeviceCaps(dc, LOGPIXELSX); ReleaseDC(NULL, dc); }
     w = MulDiv(780, (int)dpi, 96); hh = MulDiv(600, (int)dpi, 96);

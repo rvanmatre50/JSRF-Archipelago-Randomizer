@@ -312,6 +312,10 @@ void rando_frame(void)
         if (g_ap) rando_checks_use_save(); else nv_window_notice("Connect to Archipelago first");
     }
     if (g_ap) ap_frame();
+    else if (rando_track_wanted()) {                  /* no connection: the tracker still hears so, a few times a second */
+        static uint32_t calls;
+        if (calls++ % 15u == 0) rando_track_clear();   /* every 15th game update: a few times a second */
+    }
 #else
     (void)req;
     if (!started) {

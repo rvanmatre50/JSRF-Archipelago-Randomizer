@@ -32,9 +32,15 @@ typedef struct {
     int only_get, hide_done, on_top;
     int scroll_left, scroll_right;   /* pixels, kept in range by rt_layout */
     float scale;                 /* dpi / 96 */
+    int waiting;                 /* RT_WAIT_*: the window has had no snapshot yet, or none for a while */
     int (*measure)(void *ctx, int font, const char *utf8);   /* text width in pixels at this scale */
     void *measure_ctx;
 } RtView;
+
+/* The snapshots come from the game's mission update, so none come while the game is paused, loading or on the title
+   screen: that is not "not connected" (tester Elf saw "Not connected" while the client was connected, 2026-12-23). */
+enum { RT_WAIT_NO = 0, RT_WAIT_STALE = 1, RT_WAIT_NONE_YET = 2 };
+#define RT_STALE_MS 2000
 
 /* the window's contents at w x h pixels: up to `max` items into `out`, returns how many */
 int rt_layout(const RandoTrack *t, RtView *v, int w, int h, RtItem *out, int max);

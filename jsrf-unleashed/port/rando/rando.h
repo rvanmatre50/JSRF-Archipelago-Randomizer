@@ -54,7 +54,8 @@ void rando_checks_goal(const char *why);   /* the goal is done: told to the serv
 /* rando_traps.c (Archipelago mode, game thread but rando_input_filter): what a trap item does. rando_checks.c sets
  * them off one at a time while you skate in an area; the timed ones run only while you do (active). */
 enum { RANDO_TRAP_SPILL, RANDO_TRAP_RETIRED_1, RANDO_TRAP_LEAKY, RANDO_TRAP_BACKWARDS, RANDO_TRAP_BUTTERFINGERS,
-       RANDO_TRAP_SPEED_LIMIT, RANDO_TRAP_DEATHS_DOOR, RANDO_TRAPS };   /* the apworld's data.TRAP_NUMBERS; 1 was Bruised */
+       RANDO_TRAP_SPEED_LIMIT, RANDO_TRAP_DEATHS_DOOR, RANDO_TRAP_AUTO_BOOST, RANDO_TRAPS };   /* the apworld's
+       data.TRAP_NUMBERS; 1 was Bruised */
 const char *rando_trap_name(int trap);
 int  rando_traps_fire(int trap, uint32_t player);              /* now, on the live player object */
 void rando_traps_step(uint32_t now_ms, uint32_t player, int active);   /* every frame */
@@ -83,6 +84,22 @@ void rando_talk_jet_status(int jets, int needed, int ready);      /* TE006: the 
 int  rando_talk_garage_ready(void);
 void rando_talk_garage_enable(int on);                            /* off for a save of another seed */
 void rando_talk_tapes(int on);                                    /* Mystery Tape items: tapes numbered 13 + N */
+/* rando_graffiti.c: the player's own pictures for the game's graffiti designs (Archipelago > Custom Graffiti...).
+ * Sizes SS, S, M, L, XL (0-4), 28 designs each (0-27: the game's grf_<size>_<01-28>). */
+enum { RANDO_GRF_SIZES = 5, RANDO_GRF_DESIGNS = 28 };
+void rando_graffiti_size(int size, int *w, int *h);
+const char *rando_graffiti_size_name(int size);
+int  rando_graffiti_is_custom(int size, int design);
+/* the design as top-down RGBA (malloc'd): the player's picture, or with `original` the game's own */
+int  rando_graffiti_picture(int size, int design, int original, uint8_t **rgba, int *w, int *h);
+/* a picture file's bytes (PNG, JPEG, BMP, GIF, TGA) for a design: Fit (fill 0) or Fill (1); 0 + why on failure */
+int  rando_graffiti_set(int size, int design, const uint8_t *file, size_t len, int fill, char *why, size_t whyn);
+int  rando_graffiti_clear(int size, int design);
+int  rando_graffiti_open(uint32_t token, const char *path, uint32_t len);   /* from the file hooks below: 1 = its file */
+int  rando_graffiti_read(uint32_t token, int64_t pos, void *buf, uint32_t got);
+int  rando_graffiti_close(uint32_t token);
+void rando_graffiti_window(void *game_hwnd);              /* rando_graffiti_win.c (Windows) */
+
 void rando_file_open(uint32_t token, const char *path, uint32_t len);   /* src/kernel/kernel_bridge.c */
 void rando_file_read(uint32_t token, int64_t pos, void *buf, uint32_t got);
 void rando_file_close(uint32_t token);

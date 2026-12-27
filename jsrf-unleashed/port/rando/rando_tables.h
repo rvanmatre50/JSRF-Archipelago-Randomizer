@@ -2528,6 +2528,7 @@ static const RandoItem k_rando_items[] = {
     { 7451104, RANDO_ITEM_TRAP, 4, 4 },   /* Butterfingers */
     { 7451105, RANDO_ITEM_TRAP, 5, 4 },   /* Speed Limit */
     { 7451106, RANDO_ITEM_TRAP, 6, 4 },   /* Death's Door */
+    { 7451107, RANDO_ITEM_TRAP, 7, 4 },   /* Auto Boost */
     { 7452000, RANDO_ITEM_CHAR, 0, 2 },   /* Beat */
     { 7452001, RANDO_ITEM_CHAR, 1, 2 },   /* Corn */
     { 7452002, RANDO_ITEM_CHAR, 2, 2 },   /* Gum */

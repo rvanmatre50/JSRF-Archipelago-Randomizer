@@ -134,7 +134,10 @@ static int header(Ctx *c, const RandoTrack *t, int w)
 {
     char s[96], status[96];
     int x0 = S(c, 14), x = x0, y = S(c, 44), right = w - S(c, 14);
-    if (!t->connected) snprintf(status, sizeof status, "Not connected");
+    if (c->v->waiting == RT_WAIT_NONE_YET) snprintf(status, sizeof status, "Waiting for the game");
+    else if (c->v->waiting == RT_WAIT_STALE && t->connected)
+        snprintf(status, sizeof status, "%s: waiting for the game", t->slot);
+    else if (!t->connected) snprintf(status, sizeof status, "Not connected");
     else if (!t->ready) snprintf(status, sizeof status, "%s: waiting for the server", t->slot);
     else snprintf(status, sizeof status, "%s, connected", t->slot);
     text(c, x0, S(c, 10), w / 2, S(c, 26), RT_TITLE, RT_LEFT, C_ACCENT, "JSRF Tracker");
@@ -222,6 +225,10 @@ int rt_layout(const RandoTrack *t, RtView *v, int w, int h, RtItem *out, int max
         const char *msg = t->connected ? "Waiting for the server..." : "Not connected to Archipelago";
         const char *sub = t->connected ? "The checks show here once the slot's details are in."
                                        : "Connect with Archipelago > Connect... in the game window.";
+        if (v->waiting == RT_WAIT_NONE_YET || (v->waiting == RT_WAIT_STALE && t->connected)) {
+            msg = "Waiting for the game...";
+            sub = "The tracker fills in while the game runs: not while it is paused, loading or on the title screen.";
+        }
         fill(&c, 0, top, w, 1, C_LINE);
         text(&c, 0, top + (h - top) / 2 - S(&c, 24), w, S(&c, 24), RT_BOLD, RT_CENTER, C_TEXT, msg);
         text(&c, 0, top + (h - top) / 2, w, S(&c, 20), RT_SMALL, RT_CENTER, C_DIM, sub);

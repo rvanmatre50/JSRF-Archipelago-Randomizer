@@ -138,6 +138,38 @@ static int64_t loader_stage(void)
     return code & 0xFFF0FFF0u ? -1 : (int64_t)code;
 }
 
+/* Is there a stage with this code on the disc? The game names a stage Stg<a><b> from a = (code >> 16) % 10 and
+   b = (code & 0xFFFF) % 10, in Media\Stage\Custom when a is 4 or b is 6 or more (sub_00036210). The disc has
+   Stg00, 10-13, 20-24, 30-34, 50-54 and Custom 08, 09, 18, 19, 28, 29, 38-43, 48, 49. */
+static int stage_on_disc(uint32_t code)
+{
+    static const uint8_t ok[] = { 0, 10, 11, 12, 13, 20, 21, 22, 23, 24, 30, 31, 32, 33, 34, 50, 51, 52, 53, 54,
+                                  8, 9, 18, 19, 28, 29, 38, 39, 40, 41, 42, 43, 48, 49 };
+    unsigned pair = (code >> 16) % 10u * 10u + (code & 0xFFFFu) % 10u, k;
+    for (k = 0; k < sizeof ok; k++) if (ok[k] == pair) return 1;
+    return 0;
+}
+
+/* A Garage screen of the free-skate chapter that asks the loader for a stage the disc does not have gets the Garage's
+   own stage (0) instead. Tester Elf's swap to Love Shockers by talking to them in the Garage (mission 9:995) asked for
+   Stg07, which the game retried 4,471 times and then stopped on its "disc error" (2026-12-23 log). The loader builds
+   the file name from +0x1D4 again on every try (0x362B7), so the next try loads the Garage. */
+static void guard_stage(uint32_t hi, uint32_t lo)
+{
+    static uint32_t told;
+    uint32_t gm = MEM32(GAME_MGR_PTR), loader, code;
+    if (hi != FREE_SKATE || !(lo % 100u == 0 || (lo % 100u >= 94u && lo % 100u <= 99u))) return;
+    if (!in_ram(gm, 0x400)) return;
+    loader = MEM32(gm + LOADER_SLOT);
+    if (!in_ram(loader, 0x400)) return;
+    code = MEM32(loader + STAGE_CODE);
+    if (stage_on_disc(code)) return;
+    MEM32(loader + STAGE_CODE) = 0;
+    if (told++ < 20)
+        fprintf(stderr, "[RANDO] mission %u:%u asked for stage %08X (Stg%u%u), which is not on the disc: the Garage's "
+                "own stage instead\n", hi, lo, code, (code >> 16) % 10u, (code & 0xFFFFu) % 10u);
+}
+
 /* client.ensure_playable: never arrive as a character who is not in the crew. */
 static void ensure_playable(void)
 {
@@ -375,6 +407,7 @@ void rando_flow_frame(uint32_t flow)
     state = MEM32(flow + M_STATE);
     hi = id >> 16;
     if (flow != s_flow || id != s_id || state != s_state) { s_flow = flow; s_id = id; s_state = state; s_since = now; }
+    guard_stage(hi, id & 0xFFFFu);
     stage = loader_stage();
     if (stage != s_stage) {
         s_stage = stage;
@@ -399,6 +432,15 @@ void rando_flow_frame(uint32_t flow)
             MEM32(CHAPTER_NUMBER) = 9;
             fprintf(stderr, "[RANDO] story chapter number set to 9 (was %u)\n", ch);
         }
+    }
+
+    /* ---- the credits after Gouji (8:899): the story chapter back to 8 while they run. At their end the game adds 1
+       to the chapter (sub_00053B40, state 101) and, when that makes 9, takes its own post-game road into the free-skate
+       chapter; any other number starts mission <chapter>:96, and 10:96 does not exist ("disc error", tester Elf's
+       crash after the credits, 2026-12-23 log). The free-skate chapter sets 9 again by itself. ---- */
+    if (id == CREDITS_MISSION && MEM32(CHAPTER_NUMBER) == 9) {
+        MEM32(CHAPTER_NUMBER) = 8;
+        fprintf(stderr, "[RANDO] story chapter number set to 8 for the credits (the game adds 1 at their end)\n");
     }
 
     /* ---- a story-chapter Garage (doors shut): back to the free-skate one (client.garage_return_due) ---- */

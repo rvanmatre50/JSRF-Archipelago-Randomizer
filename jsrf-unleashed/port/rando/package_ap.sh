@@ -3,7 +3,7 @@
 # unpacked from launcher/windows/package.sh's zip: the C++ runtime the engine
 # now links (libc++.dll, libunwind.dll from llvm-mingw) and the licences of
 # APCpp (LGPL-2.1) and the libraries it brings (IXWebSocket, jsoncpp, zlib,
-# mbedTLS).
+# mbedTLS), and stb_image's (Custom Graffiti).
 #   port/rando/package_ap.sh <unpacked folder> <llvm-mingw dir> <APCpp checkout> <build dir>
 set -e
 dir="${1:?the unpacked package folder}"; tc="${2:?the llvm-mingw directory}"
@@ -18,8 +18,12 @@ crlf "$ap/jsoncpp/LICENSE"                  "$dir/licences/jsoncpp-LICENSE.txt"
 crlf "$ap/zlib/LICENSE"                     "$dir/licences/zlib-LICENSE.txt"
 crlf "$build/apcpp/mbedtls-3.6.4/LICENSE"   "$dir/licences/mbedtls-LICENSE.txt"
 crlf "$tc/LICENSE.TXT"                      "$dir/licences/llvm-mingw-LICENSE.txt"
+# stb_image (Custom Graffiti's picture reader): its licence is the end of the header
+sed -n '/^This software is available under 2 licenses/,/^\*\//p' "$(dirname "$0")/stb_image.h" | sed '$d' \
+    | sed 's/$/\r/' > "$dir/licences/stb_image-LICENSE.txt"
+[ -s "$dir/licences/stb_image-LICENSE.txt" ] || { echo "stb_image's licence not found"; exit 1; }
 echo "engine needs:"; "$tc/bin/llvm-objdump" -p "$dir/engine/jsrf_recomp.exe" | sed -n 's/^ *DLL Name: */  /p' | grep -v '^  api-ms-win-crt' | tr '\n' ' '; echo
-for d in $("$tc/bin/llvm-objdump" -p "$dir/engine/jsrf_recomp.exe" | sed -n 's/^ *DLL Name: *//p' | grep -iv '^api-ms-win\|^kernel32\|^user32\|^shell32\|^winmm\|^ws2_32\|^wsock32\|^crypt32\|^bcrypt\|^gdi32\|^ole32\|^advapi32'); do
+for d in $("$tc/bin/llvm-objdump" -p "$dir/engine/jsrf_recomp.exe" | sed -n 's/^ *DLL Name: *//p' | grep -iv '^api-ms-win\|^kernel32\|^user32\|^shell32\|^winmm\|^ws2_32\|^wsock32\|^crypt32\|^bcrypt\|^gdi32\|^ole32\|^advapi32\|^comdlg32'); do
     [ -f "$dir/engine/$d" ] || { echo "missing beside the engine: $d"; exit 1; }
 done
 echo "all DLLs the engine needs are beside it"
