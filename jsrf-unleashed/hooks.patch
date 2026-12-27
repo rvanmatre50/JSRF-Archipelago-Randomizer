@@ -1,8 +1,8 @@
 diff --git a/NOTICE b/NOTICE
-index dcbe98d..92f7c38 100644
+index dcbe98d..3b9e6b5 100644
 --- a/NOTICE
 +++ b/NOTICE
-@@ -137,4 +137,26 @@ Reference material (no code taken)
+@@ -137,4 +137,30 @@ Reference material (no code taken)
    for them.
  
  
@@ -22,6 +22,10 @@ index dcbe98d..92f7c38 100644
 +    zlib           https://github.com/madler/zlib   zlib licence
 +    Mbed TLS       https://github.com/Mbed-TLS/mbedtls   Apache-2.0 or GPL-2.0-or-later
 +
++  port/rando/stb_image.h is stb_image 2.34 by Sean Barrett
++  (https://github.com/nothings/stb), MIT or public domain (its licence is at
++  the end of the file); Custom Graffiti reads the player's pictures with it.
++
 +  port/rando/rando_tables.h is generated from the JSRF apworld's data
 +  (tools/archipelago/gen_tables.py). port/rando/rando_font.c reads the
 +  lettering from the player's own copy of the game at run time; no game data
@@ -30,14 +34,15 @@ index dcbe98d..92f7c38 100644
 +
  Contributors to xboxrecomp itself are credited in CONTRIBUTORS.md.
 diff --git a/port/CMakeLists.txt b/port/CMakeLists.txt
-index 65b07e8..fcb3a09 100644
+index 65b07e8..3fda5f3 100644
 --- a/port/CMakeLists.txt
 +++ b/port/CMakeLists.txt
-@@ -208,6 +208,27 @@ file(WRITE "${JSRF_SEED_C}.new"
+@@ -208,6 +208,30 @@ file(WRITE "${JSRF_SEED_C}.new"
      "const size_t jsrf_shader_seed_len = ${_jsrf_seed_len};\n")
  configure_file("${JSRF_SEED_C}.new" "${JSRF_SEED_C}" COPYONLY)
  target_sources(jsrf_recomp PRIVATE "${JSRF_SEED_C}")
-+target_sources(jsrf_recomp PRIVATE rando/rando.c rando/rando_talk.c rando/rando_font.c)   # Archipelago fork
++target_sources(jsrf_recomp PRIVATE rando/rando.c rando/rando_talk.c rando/rando_font.c   # Archipelago fork
++                                   rando/rando_graffiti.c)
 +if(WIN32)
 +    target_sources(jsrf_recomp PRIVATE rando/rando_win_ui.c)   # Archipelago fork: the Connect window
 +endif()
@@ -51,8 +56,10 @@ index 65b07e8..fcb3a09 100644
 +    add_subdirectory("${JSRF_APCPP_DIR}" "${CMAKE_BINARY_DIR}/apcpp")
 +    target_sources(jsrf_recomp PRIVATE rando/rando_ap.cpp rando/rando_checks.c rando/rando_flow.c rando/rando_track.c
 +                                       rando/rando_traps.c)
-+    if(WIN32)   # the tracker window (Archipelago > Tracker..., F4)
-+        target_sources(jsrf_recomp PRIVATE rando/rando_tracker_view.c rando/rando_tracker_win.c)
++    if(WIN32)   # the tracker window (Archipelago > Tracker..., F4) and Custom Graffiti
++        target_sources(jsrf_recomp PRIVATE rando/rando_tracker_view.c rando/rando_tracker_win.c
++                                           rando/rando_graffiti_view.c rando/rando_graffiti_win.c)
++        target_link_libraries(jsrf_recomp PRIVATE comdlg32)
 +    endif()
 +    target_link_libraries(jsrf_recomp PRIVATE APCpp)
 +    target_compile_definitions(jsrf_recomp PRIVATE RANDO_AP=1)
@@ -148,11 +155,40 @@ index eb4a23e..bb8e31e 100644
  
      /* What a read actually delivered. A decoder that rejects its input cannot
       * say whether the bytes were wrong or the read was, and the two look
+diff --git a/src/kernel/kernel_memory.c b/src/kernel/kernel_memory.c
+index f9f2c1c..3679d96 100644
+--- a/src/kernel/kernel_memory.c
++++ b/src/kernel/kernel_memory.c
+@@ -295,7 +295,14 @@ NTSTATUS __stdcall xbox_NtFreeVirtualMemory(
+      * of JSRF, each one a warning below. Do what the POSIX shim's VirtualFree
+      * does instead: take access away from the whole pages inside the range.
+      * Committing them again (NtAllocateVirtualMemory with MEM_COMMIT, or the
+-     * MEM_RELEASE of a heap block) already gives it back. */
++     * MEM_RELEASE of a heap block) already gives it back.
++     *
++     * JSRF Archipelago fork: read-only, not no-access. The game reads a little
++     * past what it has just freed: the character select's 8-byte copy loop
++     * (sub_001993A0) ran onto such a page while previews loaded one after
++     * another, and the read was a crash (tester Elf, 2026-12-23). On the Xbox
++     * those reads see the old bytes; here they do too now. A write to a freed
++     * page still faults, as before. Nothing is lost: the view stays mapped. */
+     if ((FreeType & MEM_DECOMMIT) && !(FreeType & MEM_RELEASE)) {
+         uintptr_t view = (uintptr_t)xbox_GetMemoryBase();
+         uintptr_t a = (uintptr_t)*BaseAddress;
+@@ -303,7 +310,7 @@ NTSTATUS __stdcall xbox_NtFreeVirtualMemory(
+             uintptr_t lo = (a + 0xFFF) & ~(uintptr_t)0xFFF;
+             uintptr_t hi = (a + size) & ~(uintptr_t)0xFFF;
+             DWORD old;
+-            if (hi > lo && !VirtualProtect((void *)lo, hi - lo, PAGE_NOACCESS, &old)) {
++            if (hi > lo && !VirtualProtect((void *)lo, hi - lo, PAGE_READONLY, &old)) {
+                 xbox_log(XBOX_LOG_WARN, XBOX_LOG_MEM,
+                     "NtFreeVirtualMemory: decommit of %p (%u bytes) in the guest view failed: err=%u",
+                     *BaseAddress, (ULONG)size, GetLastError());
 diff --git a/src/nv2a_gl/nv2a_gl.c b/src/nv2a_gl/nv2a_gl.c
-index 716600c..c0e8a07 100644
+index 716600c..27bb208 100644
 --- a/src/nv2a_gl/nv2a_gl.c
 +++ b/src/nv2a_gl/nv2a_gl.c
-@@ -1841,6 +1841,14 @@ enum { MENU_RES1 = 101, MENU_FULL = 111, MENU_PIC1 = 112, MENU_SMAA = 120, MENU_
+@@ -1841,6 +1841,16 @@ enum { MENU_RES1 = 101, MENU_FULL = 111, MENU_PIC1 = 112, MENU_SMAA = 120, MENU_
         MENU_RCAM = 130, MENU_RCAMT = 131, MENU_PHOTO = 132, MENU_VIB = 133, MENU_MAPS = 139, MENU_MAP0 = 140 };
  static HWND  g_menu_hwnd;
  static HMENU g_menu_bar, g_menu_video, g_menu_res, g_menu_aa, g_menu_pic, g_menu_controls;
@@ -160,14 +196,16 @@ index 716600c..c0e8a07 100644
 +#define MENU_AP_DISCONNECT 171
 +#define MENU_AP_USE_SAVE   172   /* tie the loaded save to the seed although it has older progress */
 +#define MENU_AP_TRACKER    173   /* the tracker window (also F4) */
++#define MENU_AP_GRAFFITI   174   /* the Custom Graffiti window */
 +void rando_ap_dialog(void *hwnd);      /* port/rando/rando_win_ui.c */
 +extern void rando_tracker_open(void *hwnd) __attribute__((weak));     /* port/rando/rando_tracker_win.c (with APCpp) */
 +extern void rando_tracker_toggle(void *hwnd) __attribute__((weak));
++extern void rando_graffiti_window(void *hwnd) __attribute__((weak));  /* port/rando/rando_graffiti_win.c (with APCpp) */
 +void rando_ap_request(int what);       /* port/rando/rando.c (2 = disconnect, 3 = use this save) */
  
  static void sdl_menu_update(void)
  {
-@@ -1942,6 +1950,17 @@ static void sdl_menu_init(void)
+@@ -1942,6 +1952,18 @@ static void sdl_menu_init(void)
              AppendMenuW(g_menu_bar, MF_POPUP, (UINT_PTR)maps, L"&Maps");
          }
      }
@@ -177,6 +215,7 @@ index 716600c..c0e8a07 100644
 +            AppendMenuW(ap, MF_STRING, MENU_AP_CONNECT, L"&Connect...");
 +            AppendMenuW(ap, MF_STRING, MENU_AP_DISCONNECT, L"&Disconnect");
 +            if (rando_tracker_open) AppendMenuW(ap, MF_STRING, MENU_AP_TRACKER, L"&Tracker...\tF4");
++            if (rando_graffiti_window) AppendMenuW(ap, MF_STRING, MENU_AP_GRAFFITI, L"Custom &Graffiti...");
 +            AppendMenuW(ap, MF_SEPARATOR, 0, NULL);
 +            AppendMenuW(ap, MF_STRING, MENU_AP_USE_SAVE, L"&Use This Save");
 +            AppendMenuW(g_menu_bar, MF_POPUP, (UINT_PTR)ap, L"&Archipelago");
@@ -185,7 +224,7 @@ index 716600c..c0e8a07 100644
      SDL_EventState(SDL_SYSWMEVENT, SDL_ENABLE);
      sdl_menu_update();
      sdl_menu_show(!(SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN_DESKTOP));
-@@ -1990,6 +2009,15 @@ static void sdl_menu_command(unsigned id)
+@@ -1990,6 +2012,17 @@ static void sdl_menu_command(unsigned id)
          nv_window_request_map(-1);
      } else if (id >= MENU_MAP0 && id < MENU_MAP0 + (unsigned)JSRF_MAP_COUNT) {
          nv_window_request_map(k_jsrf_maps[id - MENU_MAP0].mission);
@@ -198,10 +237,12 @@ index 716600c..c0e8a07 100644
 +        rando_ap_request(3);
 +    } else if (id == MENU_AP_TRACKER) {
 +        if (rando_tracker_open) rando_tracker_open(g_menu_hwnd);
++    } else if (id == MENU_AP_GRAFFITI) {
++        if (rando_graffiti_window) rando_graffiti_window(g_menu_hwnd);
      } else if (id == MENU_RCAM || id == MENU_RCAMT) {
          /* The one that is on, chosen again, turns it off. */
          int want = id == MENU_RCAMT ? 2 : 1;
-@@ -2006,6 +2034,8 @@ static void sdl_menu_command(unsigned id)
+@@ -2006,6 +2039,8 @@ static void sdl_menu_command(unsigned id)
   * blending: the panel is opaque, dark, with the title in the HUD's green. */
  static const struct { char c; unsigned char rows[7]; } k_help_font[] = {
      { ' ', { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 } },
@@ -210,7 +251,7 @@ index 716600c..c0e8a07 100644
      { '(', { 0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02 } },
      { ')', { 0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08 } },
      { ',', { 0x00, 0x00, 0x00, 0x00, 0x0C, 0x04, 0x08 } },
-@@ -2145,6 +2175,391 @@ static void help_panel_draw(HelpPanel *hp, int ww, int wh)
+@@ -2145,6 +2180,391 @@ static void help_panel_draw(HelpPanel *hp, int ww, int wh)
                        GL_COLOR_BUFFER_BIT, GL_NEAREST);
  }
  
@@ -602,7 +643,7 @@ index 716600c..c0e8a07 100644
  /* The frame, fitted into the window between black bars: a widened scene at
   * 16:9 (the 640x480 surface holds a 16:9 view squeezed), anything else at its
   * own shape. One blit; every piece of GL state the renderer caches is put
-@@ -2177,6 +2592,7 @@ static void sdl_present(GLuint src_fbo, int sw, int sh)
+@@ -2177,6 +2597,7 @@ static void sdl_present(GLuint src_fbo, int sw, int sh)
                        (ww - dw) / 2, (wh - dh) / 2, (ww - dw) / 2 + dw, (wh - dh) / 2 + dh,
                        GL_COLOR_BUFFER_BIT, GL_LINEAR);
      { static HelpPanel hp; help_panel_draw(&hp, ww, wh); }
@@ -610,7 +651,7 @@ index 716600c..c0e8a07 100644
      SDL_GL_SwapWindow(g_window);
      glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)rfb);
      glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)dfb);
-@@ -2433,6 +2849,7 @@ static int SDLCALL pres_main(void *arg)
+@@ -2433,6 +2854,7 @@ static int SDLCALL pres_main(void *arg)
              }
          }
          { static HelpPanel hp; help_panel_draw(&hp, ww, wh); }
@@ -618,7 +659,7 @@ index 716600c..c0e8a07 100644
          SDL_GL_SwapWindow(g_window);
          glFinish();                     /* the swap done: when the display took it */
          t = mono_now();
-@@ -2601,6 +3018,13 @@ static void sdl_pump(void)
+@@ -2601,6 +3023,13 @@ static void sdl_pump(void)
                  if (k == SDL_SCANCODE_F9)  { sdl_choose_scale(); break; }
                  if (k == SDL_SCANCODE_F8)  { sdl_choose_aa(); break; }
                  if (k == SDL_SCANCODE_F6)  { nv_window_request_map(-1); break; }   /* the map selector */
