@@ -8,7 +8,8 @@ from worlds.generic.Rules import add_rule
 from worlds.LauncherComponents import Component, Type, components, icon_paths, launch_subprocess
 
 from .data import (AREAS, AREA_LOCATIONS, BASE_ID, CHARACTER_ITEMS, CHARACTER_UNLOCKS, CHARACTERS, CONNECTIONS, FILLER_ITEMS,
-                   START_CHARACTERS, RELEASE, TRAP_ITEMS, TRAP_ITEM_OFFSET, TRAP_NUMBERS,
+                   START_CHARACTERS, RELEASE, TRAP_ITEMS, TRAP_ITEM_OFFSET, TRAP_NUMBERS, HINT_POINTS_ITEM,
+                   HINT_POINTS_ITEM_OFFSET,
                    GAME_NAME, GARAGE, SOUL_ITEM, STARTING_AREAS, TAG_SPOTS, TOWER, TAG_AREAS, TAG_REGION, EXPO,
                    CHARACTER_PLACE, tag_areas_of_region,
                    TOWER_PARENT, TOWER_UNLOCK, LocData,
@@ -133,6 +134,7 @@ for _i, _n in enumerate(FILLER_ITEMS):
     ITEM_IDS[_n] = BASE_ID + 1000 + _i
 for _n in TRAP_ITEMS:
     ITEM_IDS[_n] = BASE_ID + TRAP_ITEM_OFFSET + TRAP_NUMBERS[_n]
+ITEM_IDS[HINT_POINTS_ITEM] = BASE_ID + HINT_POINTS_ITEM_OFFSET
 for _c in CHARACTER_ITEMS:
     ITEM_IDS[character_item_name(_c)] = character_item_id(_c)
 for _a in AREAS:
@@ -395,11 +397,15 @@ class JSRFWorld(World):
             self.multiworld.push_precollected(self.create_item(character_item_name(c)))
         pool += [self.create_item(character_item_name(c)) for c in in_pool]
         pool += [self.create_item(SOUL_ITEM) for _ in range(souls)]
-        # The rest is filler: traps (Traps By, Trap Percent or Trap Count; an even split of the kinds), then refills.
+        # The rest is filler: traps (Traps By, Trap Percent or Trap Count; an even split of the kinds), then Hint Points
+        # (Hint Points Items percent of what is left, rounded), then refills.
         filler_slots = len(self.created) - len(pool)
         traps = self._trap_total(filler_slots)
         pool += [self.create_item(name) for name in self._trap_names(traps)]
-        pool += [self.create_item(self.random.choice(FILLER_ITEMS)) for _ in range(filler_slots - traps)]
+        hints = ((filler_slots - traps) * self.options.hint_points_percent.value + 50) // 100
+        self.hint_points_items = hints
+        pool += [self.create_item(HINT_POINTS_ITEM) for _ in range(hints)]
+        pool += [self.create_item(self.random.choice(FILLER_ITEMS)) for _ in range(filler_slots - traps - hints)]
         self.multiworld.itempool += pool
 
     def set_rules(self) -> None:
@@ -506,4 +512,25 @@ class JSRFWorld(World):
             "tape_items": bool(self.options.include_mystery_tapes),
             "release": RELEASE,                                  # the client warns when its own release differs
             "death_link": bool(self.options.death_link),
+            "hint_points_items": getattr(self, "hint_points_items", 0),
+            "hint_points_value": self.options.hint_points_value.value,
+            "hint_targets": self._hint_targets(),
         }
+
+    def _hint_targets(self):
+        """Where this slot's important items ended up (any world): [item id, player, location id] for each Area Unlock,
+        Mystery Tape, Gouji's Tower Unlock and character item in the multiworld, sorted. A hint paid from the Hint Points
+        balance (data.py) is made with CreateHints at one of these, which the server allows at no cost because the item
+        is this slot's own. Only sent when the seed has Hint Points items; the client shows nothing from it until a hint
+        is made."""
+        if not getattr(self, "hint_points_items", 0):
+            return []
+        wanted = (self.item_name_groups["Area Unlocks"] | self.item_name_groups["Mystery Tapes"]
+                  | self.item_name_groups["Characters"] | {TOWER_UNLOCK})
+        out = []
+        for loc in self.multiworld.get_locations():
+            item = loc.item
+            if item is None or item.player != self.player or loc.address is None or item.name not in wanted:
+                continue
+            out.append([item.code, loc.player, loc.address])
+        return sorted(out)

@@ -52,7 +52,10 @@
     },
     {
       "name": "Multiworld",
-      "options": []
+      "options": [
+        "hint_points_percent",
+        "hint_points_value"
+      ]
     }
   ],
   "options": {
@@ -219,6 +222,18 @@
         "equal": "Equal",
         "random_weights": "Random Weights"
       }
+    },
+    "hint_points_percent": {
+      "display_name": "Hint Points Items",
+      "description": "What percent of the filler slots left after traps hold a Hint Points item\ninstead of a refill (0-100). The number of filler items stays the same.\nEach Hint Points item you receive adds to your hint points in the JSRF\ntracker (see Hint Points Value), on top of the points Archipelago gives\nfor your checks.\n\n**0**: no Hint Points items.",
+      "shown": true,
+      "default": 10
+    },
+    "hint_points_value": {
+      "display_name": "Hint Points Value",
+      "description": "How much one Hint Points item is worth, as a percent of the cost of a\nhint (10-100). **25** (the default): four items pay for one hint,\nwhatever hint cost the host sets.\n\nThe tracker adds these points to the ones the server gives for your\nchecks. When the server's points alone can't pay for a hint on one of\nyour own items, the tracker pays the rest from them.",
+      "shown": true,
+      "default": 25
     }
   }
 }

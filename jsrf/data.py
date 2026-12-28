@@ -136,7 +136,7 @@ CREDITS_MISSION_ID = (8 << 16) | 899
 # Release label (user, 2026-11-19 20:40: "v1.0a for Alpha ... v1.0b for Beta ... then v1.0"). Archipelago's own world
 # version (archipelago.json "world_version") must be plain numbers, so it stays 1.0.0 and this label is what players see.
 # The seed carries it in slot data, and the client warns when the seed was made with another release.
-RELEASE = "1.9a"
+RELEASE = "1.10a"
 SOUL_ITEM = "Graffiti Soul"
 
 # Filler (user, 2026-11-17: refills). The client fills the live player's spray cans / health to their max (game.py refill).
@@ -154,6 +154,16 @@ TRAP_ITEM_OFFSET = 1_100
 TRAP_NUMBERS = {"Spray Can Spill": 0, "Leaky Cans": 2, "Backwards Day": 3, "Butterfingers": 4, "Speed Limit": 5,
                 "Death's Door": 6, "Auto Boost": 7}
 TRAP_ITEMS = list(TRAP_NUMBERS)
+
+# Hint Points (user, 2026-12-27 18:00-18:11: make hints easier to earn; filler items that add hint points, 10% of the
+# filler, a quarter of a hint each, named "Hint Points"). They take the place of refills after traps, so the filler total
+# stays the same. Archipelago's server has no way for a game to add hint points (they are checks x points per check -
+# hints used x cost), so the client keeps the bonus: each item adds Hint Points Value percent of a hint to a JSRF balance
+# the tracker adds to the server's points, and when the server's points alone can't pay for a hint on one of the
+# player's own items, the tracker makes it with CreateHints (free for one's own items) at the place slot data
+# "hint_targets" names, and keeps what it spent in the server's data storage.
+HINT_POINTS_ITEM = "Hint Points"
+HINT_POINTS_ITEM_OFFSET = 1_200                  # item id = BASE_ID + 1_200
 # Trap Mix (trap_weighting): Equal splits a seed's traps evenly between them (user, 2026-12-22 06:54), Random Weights gives each
 # trap a weight from 1 to 100 rolled for the seed (user, 08:15), no trap above a third of them (08:31; __init__.py).
 

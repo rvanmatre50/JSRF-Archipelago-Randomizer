@@ -172,6 +172,18 @@ class TrapWeighting(NamedChoice):
     default = 0
 
 
+class HintPointsPercent(Range):
+    range_start = 0
+    range_end = 100
+    default = 10
+
+
+class HintPointsValue(Range):
+    range_start = 10
+    range_end = 100
+    default = 25
+
+
 # Every JSRF option by its YAML key, in the order used when the layout file is missing or leaves one out.
 OPTION_CLASSES: Dict[str, Type[Option]] = {
     "goal": Goal,
@@ -193,6 +205,8 @@ OPTION_CLASSES: Dict[str, Type[Option]] = {
     "trap_percent": TrapPercent,
     "trap_count": TrapCount,
     "trap_weighting": TrapWeighting,
+    "hint_points_percent": HintPointsPercent,
+    "hint_points_value": HintPointsValue,
 }
 
 
