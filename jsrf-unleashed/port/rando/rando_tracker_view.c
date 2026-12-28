@@ -34,6 +34,7 @@
 #define C_DONE     0x5A5A6Au
 #define C_CHIP     0x262631u
 #define C_CHIP_OK  0x1E3A2Au
+#define C_OTHERS   0x7DB7FFu   /* a hinted item in this world that is another player's */
 
 static const char *const k_kind_names[] = { "Graffiti Souls", "Street Challenges", "Mystery Tape", "Rival battle",
                                             "Jet ranks", "Characters", "Tag spots" };
@@ -77,6 +78,32 @@ static void hit(Ctx *c, int x, int y, int w, int h, int id)
 {
     RtItem *it = add(c, RT_HIT, x, y, w, h, 0);
     if (it) it->id = id;
+}
+/* a section's fold mark at x, centred on cy: a small triangle pointing down (open) or right (folded), drawn with
+   fills (no glyph to go missing from the font) */
+static void chevron(Ctx *c, int x, int cy, int folded, uint32_t color)
+{
+    int n = S(c, 5), k;
+    if (n < 3) n = 3;
+    for (k = 0; k < n; k++) {
+        int len = 2 * (n - k) - 1;
+        if (folded) fill(c, x + k, cy - len / 2, 1, len, color);
+        else fill(c, x + k, cy - n / 2 + k, len, 1, color);
+    }
+}
+static int measure(const Ctx *c, int font, const char *s);
+/* a left-pane entry's hint counts, right-aligned at `right` on the line at y: this slot's own hinted items in this
+   world (yellow) and other players' (blue); returns the width used */
+static int hint_counts(Ctx *c, int right, int y, int yours, int others)
+{
+    char a[32], b[32];
+    int wa = 0, wb = 0, gap = S(c, 8);
+    a[0] = b[0] = 0;
+    if (yours) { snprintf(a, sizeof a, "%d for you", yours); wa = measure(c, RT_SMALL, a) + S(c, 2); }
+    if (others) { snprintf(b, sizeof b, "%d for others", others); wb = measure(c, RT_SMALL, b) + S(c, 2); }
+    if (wb) text(c, right - wb, y, wb, S(c, 20), RT_SMALL, RT_RIGHT, C_OTHERS, b);
+    if (wa) text(c, right - wb - (wb ? gap : 0) - wa, y, wa, S(c, 20), RT_SMALL, RT_RIGHT, C_ACCENT, a);
+    return wa + wb + (wa && wb ? gap : 0) + (wa || wb ? S(c, 6) : 0);
 }
 static int measure(const Ctx *c, int font, const char *s)
 {
@@ -177,19 +204,22 @@ static void pill(Ctx *c, int x, int y, int w, int h, int on, int id, const char 
 }
 
 /* the rows on the right: group headers, then checks */
-typedef struct { int is_header; int index; Counts k; char title[96]; } Row;
+typedef struct { int is_header; int index; int hint; Counts k; char title[96]; int sect, folded; } Row;
 
-static int build_rows(const RandoTrack *t, const RtView *v, Row *rows, int max)
+static int build_rows(const RandoTrack *t, const RtView *v, const int16_t *hint_at, Row *rows, int max)
 {
     int n = 0, g, groups = v->area < 0 ? RANDO_AREA_COUNT : KINDS;
     for (g = 0; g < groups; g++) {
         int i, head = n, any = 0;
         Counts k;
         memset(&k, 0, sizeof k);
+        int kind, folded = v->area < 0 ? (int)(v->fold_areas >> g & 1u) : (int)(v->fold_kinds >> g & 1u);
         if (n >= max) break;
         rows[n].is_header = 1;
+        rows[n].hint = -1;
+        rows[n].sect = (v->area < 0 ? RT_ID_SECT_AREA0 : RT_ID_SECT_KIND0) + g;
+        rows[n].folded = folded;
         n++;
-        int kind;
         for (kind = 0; kind < KINDS; kind++) {      /* all areas: each area's checks, kind by kind */
             if (v->area >= 0 && kind != g) continue;
             for (i = 0; i < (int)RANDO_TRACK_LOCATIONS; i++) {
@@ -199,7 +229,9 @@ static int build_rows(const RandoTrack *t, const RtView *v, Row *rows, int max)
                 count_add(&k, st);
                 if (v->only_get && st != RANDO_TR_GET) continue;
                 if (v->hide_done && st == RANDO_TR_DONE) continue;
-                if (n < max) { rows[n].is_header = 0; rows[n].index = i; n++; any = 1; }
+                any = 1;
+                if (folded) continue;                /* the header stays, with its counts */
+                if (n < max) { rows[n].is_header = 0; rows[n].index = i; rows[n].hint = hint_at[i]; n++; }
             }
         }
         if (!any) { n = head; continue; }   /* nothing to list under this header */
@@ -209,14 +241,279 @@ static int build_rows(const RandoTrack *t, const RtView *v, Row *rows, int max)
     return n;
 }
 
+/* ---- hints -------------------------------------------------------------------------------------------------------- */
+#define RT_ITEMS ((int)(sizeof k_rando_items / sizeof k_rando_items[0]))
+/* in the order the Hints page lists them (user, 2026-12-27 18:42: Gouji's Tower first); sect: the fold bit */
+static const struct { int kind; const char *title; int sect; } k_hint_groups[] = {
+    { RANDO_ITEM_TOWER, "Gouji's Tower", RT_HINT_SECT_TOWER }, { RANDO_ITEM_AREA, "Area Unlocks", RT_HINT_SECT_UNLOCKS },
+    { RANDO_ITEM_TAPE, "Mystery Tapes", RT_HINT_SECT_TAPES }, { RANDO_ITEM_CHAR, "Characters", RT_HINT_SECT_CHARS } };
+#define HINT_GROUPS ((int)(sizeof k_hint_groups / sizeof k_hint_groups[0]))
+
+static const RandoHints *hints_of(const RtView *v) { return v->hints && v->hints->on ? v->hints : NULL; }
+
+/* the items the Hints page asks about: this seed's Unlocks, Mystery Tapes and Gouji's Tower Unlock, and the characters
+   (not the starting area's Unlock or the starting characters: those are given, not placed) */
+static int hintable(const RandoTrack *t, int i, int kind)
+{
+    const RandoItem *it = &k_rando_items[i];
+    if (it->kind != kind) return 0;
+    if (kind == RANDO_ITEM_AREA) return it->arg != t->start_area;
+    if (kind == RANDO_ITEM_TAPE) return t->tape_items;
+    if (kind == RANDO_ITEM_CHAR) return it->arg < 32 && !(t->start_chars >> it->arg & 1u);
+    return kind == RANDO_ITEM_TOWER;
+}
+static int listed_item(const RandoTrack *t, int i)
+{
+    int g;
+    if (i < 0 || i >= RT_ITEMS) return 0;
+    for (g = 0; g < HINT_GROUPS; g++) if (hintable(t, i, k_hint_groups[g].kind)) return 1;
+    return 0;
+}
+static int have_item(const RandoTrack *t, int i)
+{
+    const RandoItem *it = &k_rando_items[i];
+    switch (it->kind) {
+    case RANDO_ITEM_AREA: return t->unlocked >> it->arg & 1u;
+    case RANDO_ITEM_TAPE: return t->tapes >> it->arg & 1u;
+    case RANDO_ITEM_CHAR: return it->arg < 32 && (t->chars >> it->arg & 1u);
+    case RANDO_ITEM_TOWER: return t->tower_unlock != 0;
+    }
+    return 0;
+}
+/* this slot's item i: its hint (one not found yet first), -1 for none */
+static int hint_for_item(const RandoHints *hs, int i)
+{
+    int k, best = -1;
+    if (!hs) return -1;
+    for (k = 0; k < hs->count; k++)
+        if (hs->hint[k].for_me && hs->hint[k].item_index == i && (best < 0 || (hs->hint[best].found && !hs->hint[k].found)))
+            best = k;
+    return best;
+}
+/* a hinted place in this world is done: found, or checked here and not told to the server yet */
+static int place_done(const RandoTrack *t, const RandoHint *h)
+{
+    return h->found || (h->loc_index >= 0 && h->loc_index < (int)RANDO_TRACK_LOCATIONS
+                        && t->state[h->loc_index] == RANDO_TR_DONE);
+}
+static int state_rank(int st) { return st == RANDO_TR_GET ? 0 : st == RANDO_TR_NOT_YET ? 1 : st == RANDO_TR_HELD ? 2 : 3; }
+/* "Alice's Rokkaku-dai Heights Unlock", "Your Chuo Street Unlock" */
+static void hint_item_text(char *out, size_t n, const RandoHint *h, const char *your)
+{
+    if (h->for_me) snprintf(out, n, "%s %s", your, h->item_name);
+    else if (h->player[0]) snprintf(out, n, "%s's %s", h->player, h->item_name);
+    else snprintf(out, n, "%s", h->item_name);
+}
+static void hint_world_text(char *out, size_t n, const RandoHint *h)
+{
+    if (h->found) snprintf(out, n, "found");
+    else if (h->in_my_world) snprintf(out, n, "in your world");
+    else snprintf(out, n, "in %s's world", h->player[0] ? h->player : "another player");
+}
+static void hint_place_text(char *out, size_t n, const RandoHint *h)
+{
+    snprintf(out, n, "%s%s%s%s", h->location_name, h->entrance[0] ? " (" : "", h->entrance, h->entrance[0] ? ")" : "");
+    if (h->status == RANDO_HINT_AVOID) { size_t l = strlen(out); snprintf(out + l, n - l, ", marked: avoid"); }
+    else if (h->status == RANDO_HINT_NO_PRIORITY) { size_t l = strlen(out); snprintf(out + l, n - l, ", marked: not needed"); }
+}
+/* the server's answer, a sentence a line (at most 3) */
+static int answer_lines(const char *s, char out[3][240])
+{
+    int n = 0;
+    while (*s && n < 3) {
+        const char *e = n < 2 ? strstr(s, ". ") : NULL;
+        size_t len = e ? (size_t)(e - s) + 1 : strlen(s);
+        snprintf(out[n++], 240, "%.*s", (int)len, s);
+        s += len;
+        while (*s == ' ') s++;
+    }
+    return n;
+}
+static void answer_text(const RandoHints *hs, char *out, size_t n)
+{
+    if (!hs) out[0] = 0;
+    else if (hs->asking[0]) snprintf(out, n, "Asking the server for a hint: %s ...", hs->asking);
+    else snprintf(out, n, "%s", hs->answer);
+}
+
+/* the Hints page's rows */
+enum { HR_HEAD, HR_SUB, HR_NOTE, HR_PLACE, HR_ASK, HR_MINE };
+typedef struct { uint8_t type; int a, b, h; const char *title, *note; char right[64]; uint32_t right_c; int sect, folded; } HRow;
+
+static HRow *hadd(HRow *r, int *n, int max, int type, int a, int h)
+{
+    if (*n >= max) return NULL;
+    memset(&r[*n], 0, sizeof r[*n]);
+    r[*n].type = (uint8_t)type; r[*n].a = a; r[*n].b = -1; r[*n].h = h;
+    return &r[(*n)++];
+}
+
+static int hint_rows(const Ctx *c, const RandoTrack *t, const RtView *v, HRow *r, int max)
+{
+    const RandoHints *hs = hints_of(v);
+    int n = 0, k, g, i, m = 0, open = 0, one = S(c, 28), two = S(c, 44), head = S(c, 30);
+    static int order[RANDO_HINTS_MAX];
+    HRow *x;
+    if (!hs) {
+        if ((x = hadd(r, &n, max, HR_NOTE, 0, two))) {
+            x->title = "The hint list has not come in from the server yet.";
+            x->note = "It comes in a moment after connecting.";
+        }
+        return n;
+    }
+    /* the items to ask a hint for, in their sections: the Unlocks, the Mystery Tapes, Gouji's Tower Unlock, the
+       characters (what hints cost and the points there are: the Hints entry on the left) */
+    for (g = 0; g < HINT_GROUPS; g++) {
+        int at = n, any = 0, left = 0, folded = (int)(v->fold_hints >> k_hint_groups[g].sect & 1u);
+        HRow *h0 = hadd(r, &n, max, HR_HEAD, g, head);
+        if (!h0) break;
+        h0->title = k_hint_groups[g].title;
+        h0->sect = RT_ID_SECT_HINT0 + k_hint_groups[g].sect;
+        h0->folded = folded;
+        for (i = 0; i < RT_ITEMS; i++) {
+            int have, hk;
+            if (!hintable(t, i, k_hint_groups[g].kind)) continue;
+            have = have_item(t, i);
+            hk = hint_for_item(hs, i);
+            left += !have;
+            if (v->hide_done && (have || (hk >= 0 && hs->hint[hk].found))) continue;
+            any = 1;
+            if (!folded && (x = hadd(r, &n, max, HR_ASK, i, hk >= 0 && !have ? two : one))) x->b = hk;
+        }
+        if (!any) { n = at; continue; }
+        if (left) snprintf(h0->right, sizeof h0->right, "%d to get", left);
+        else snprintf(h0->right, sizeof h0->right, "all here");
+        h0->right_c = C_FAINT;
+    }
+    /* hinted items in this world, the ones to go and get first */
+    for (k = 0; k < hs->count; k++) {
+        const RandoHint *h = &hs->hint[k];
+        if (!h->in_my_world) continue;
+        open += !place_done(t, h);
+        if (!(v->hide_done && place_done(t, h))) order[m++] = k;
+    }
+    for (i = 1; i < m; i++) {      /* to find first; the ones you can get now first; then the tracker's order */
+        int key = order[i], j = i - 1;
+        const RandoHint *a = &hs->hint[key];
+        for (; j >= 0; j--) {
+            const RandoHint *b = &hs->hint[order[j]];
+            int da = place_done(t, a), db = place_done(t, b);
+            int sa = a->loc_index >= 0 ? state_rank(t->state[a->loc_index]) : 3;
+            int sb = b->loc_index >= 0 ? state_rank(t->state[b->loc_index]) : 3;
+            if (db < da || (db == da && (sb < sa || (sb == sa && b->loc_index <= a->loc_index)))) break;
+            order[j + 1] = order[j];
+        }
+        order[j + 1] = key;
+    }
+    if ((x = hadd(r, &n, max, HR_HEAD, 1, head))) {
+        x->title = "Hinted items in your world";
+        if (open) snprintf(x->right, sizeof x->right, "%d to find", open);
+        x->right_c = C_ACCENT;
+        x->sect = RT_ID_SECT_HINT0 + RT_HINT_SECT_HERE;
+        x->folded = (int)(v->fold_hints >> RT_HINT_SECT_HERE & 1u);
+    }
+    if (!(v->fold_hints >> RT_HINT_SECT_HERE & 1u)) {
+        if (!m && (x = hadd(r, &n, max, HR_NOTE, 0, two))) {
+            x->title = open || v->hide_done ? "All found." : "None yet.";
+            x->note = "When anyone hints an item that is in your world, the place shows here and in its area's list.";
+        }
+        for (i = 0; i < m; i++) hadd(r, &n, max, HR_PLACE, order[i], two);
+    }
+    /* the rest of this slot's hinted items (asked for with the Text Client, say) */
+    for (m = 0, k = 0; k < hs->count; k++) {
+        const RandoHint *h = &hs->hint[k];
+        if (!h->for_me || listed_item(t, h->item_index) || (v->hide_done && h->found)) continue;
+        if (!m++ && (x = hadd(r, &n, max, HR_HEAD, 2, head))) {
+            x->title = "Other hints for your items";
+            x->sect = RT_ID_SECT_HINT0 + RT_HINT_SECT_MINE;
+            x->folded = (int)(v->fold_hints >> RT_HINT_SECT_MINE & 1u);
+        }
+        if (!(v->fold_hints >> RT_HINT_SECT_MINE & 1u)) hadd(r, &n, max, HR_MINE, k, two);
+    }
+    return n;
+}
+
+/* one Hints page row at y */
+static void hint_row(Ctx *c, const RandoTrack *t, const HRow *r, int x0, int right, int y)
+{
+    const RandoHints *hs = hints_of(c->v);
+    char s[200], s2[200];
+    int rh = r->h, lx = x0 + S(c, 20);
+    if (r->type == HR_HEAD) {
+        int cx = r->sect ? S(c, 16) : 0;
+        if (r->sect) chevron(c, x0 + S(c, 1), y + S(c, 8) + S(c, 9), r->folded, C_ACCENT);
+        text(c, x0 + cx, y + S(c, 8), (right - x0) * 5 / 10 - cx, S(c, 18), RT_BOLD, RT_LEFT, C_ACCENT, r->title);
+        text(c, x0 + (right - x0) * 5 / 10, y + S(c, 8), (right - x0) * 5 / 10, S(c, 18), RT_SMALL, RT_RIGHT,
+             r->right_c ? r->right_c : C_FAINT, r->right);
+        fill(c, x0, y + rh - S(c, 3), right - x0, 1, C_LINE);
+        if (r->sect) hit(c, x0, y, right - x0, rh, r->sect);
+    } else if (r->type == HR_SUB) {
+        text(c, x0 + S(c, 4), y + S(c, 6), (right - x0) * 6 / 10, S(c, 18), RT_BOLD, RT_LEFT, C_TEXT, r->title);
+        text(c, x0 + (right - x0) * 6 / 10, y + S(c, 6), (right - x0) * 4 / 10, S(c, 18), RT_SMALL, RT_RIGHT, C_FAINT,
+             r->right);
+    } else if (r->type == HR_NOTE) {
+        text(c, lx, y + S(c, 4), right - lx, S(c, 18), RT_BODY, RT_LEFT, C_DIM, r->title);
+        text(c, lx, y + S(c, 23), right - lx, S(c, 16), RT_SMALL, RT_LEFT, C_FAINT, r->note ? r->note : "");
+    } else if (r->type == HR_PLACE && hs) {
+        const RandoHint *h = &hs->hint[r->a];
+        int st = h->loc_index >= 0 ? t->state[h->loc_index] : RANDO_TR_NONE, done = place_done(t, h), ww;
+        uint32_t wc = C_FAINT;
+        char why[96];
+        why[0] = 0;
+        if (h->found) snprintf(why, sizeof why, "found");
+        else if (st == RANDO_TR_DONE) snprintf(why, sizeof why, "done");
+        else if (st == RANDO_TR_GET) { snprintf(why, sizeof why, "can get now"); wc = C_GREEN; }
+        else if (h->loc_index >= 0) { why_text(why, sizeof why, st, t->why[h->loc_index]); wc = st == RANDO_TR_HELD ? C_AMBER : 0xD98A93u; }
+        dot(c, x0 + S(c, 6), y + S(c, 14), S(c, 9), done ? C_DONE : state_color(st));
+        hint_item_text(s, sizeof s, h, "Your");
+        ww = why[0] ? measure(c, RT_SMALL, why) + S(c, 4) : 0;
+        if (ww > (right - lx) / 2) ww = (right - lx) / 2;
+        text(c, lx, y + S(c, 4), right - lx - ww - (ww ? S(c, 10) : 0), S(c, 20), RT_BODY, RT_LEFT, done ? C_FAINT : C_TEXT, s);
+        if (ww) text(c, right - ww, y + S(c, 4), ww, S(c, 20), RT_SMALL, RT_RIGHT, wc, why);
+        hint_place_text(s2, sizeof s2, h);
+        text(c, lx, y + S(c, 24), right - lx, S(c, 16), RT_SMALL, RT_LEFT, done ? C_FAINT : h->for_me ? C_ACCENT : C_OTHERS,
+             s2);
+    } else if ((r->type == HR_ASK || r->type == HR_MINE) && hs) {
+        int i = r->type == HR_ASK ? r->a : -1, have = i >= 0 && have_item(t, i), ww;
+        const RandoHint *h = r->type == HR_MINE ? &hs->hint[r->a] : r->b >= 0 ? &hs->hint[r->b] : NULL;
+        const char *name = i >= 0 ? k_rando_items[i].name : h->item_name;
+        if (have) snprintf(s, sizeof s, "have it");
+        else if (h) hint_world_text(s, sizeof s, h);
+        else s[0] = 0;
+        if (s[0]) {
+            ww = measure(c, RT_SMALL, s) + S(c, 4);
+            if (ww > (right - lx) / 2) ww = (right - lx) / 2;
+            text(c, right - ww, y + S(c, 4), ww, S(c, 20), RT_SMALL, RT_RIGHT,
+                 have || (h && h->found) ? C_FAINT : C_ACCENT, s);
+        } else {                                         /* the Hint button */
+            int asking = !strcmp(hs->asking, name), can = hs->cost == 0 || hs->points >= hs->cost;
+            const char *label = asking ? "Asking..." : "Hint";
+            int bw = measure(c, RT_SMALL, "Asking...") + S(c, 20), bh = S(c, 22);
+            round_(c, right - bw, y + S(c, 3), bw, bh, bh / 2, can && !asking ? C_ACCENT : C_CHIP);
+            text(c, right - bw, y + S(c, 3), bw, bh, RT_SMALL, RT_CENTER, can && !asking ? C_ON_ACC : C_DIM, label);
+            hit(c, right - bw, y + S(c, 3), bw, bh, RT_ID_HINT0 + i);
+            ww = bw;
+        }
+        text(c, lx, y + S(c, 4), right - lx - ww - S(c, 10), S(c, 20), RT_BODY, RT_LEFT, have ? C_FAINT : C_TEXT, name);
+        if (h && !have) {
+            hint_place_text(s2, sizeof s2, h);
+            text(c, lx, y + S(c, 24), right - lx, S(c, 16), RT_SMALL, RT_LEFT, h->found ? C_FAINT : C_ACCENT, s2);
+        }
+    }
+}
+
 /* ---- the whole window ---------------------------------------------------------------------------------------------- */
 int rt_layout(const RandoTrack *t, RtView *v, int w, int h, RtItem *out, int max)
 {
     static Row rows[RANDO_TRACK_LOCATIONS + RANDO_AREA_COUNT + 8];
+    static HRow hrows[RANDO_HINTS_MAX + 96];
+    static int16_t hint_at[RANDO_TRACK_LOCATIONS];
+    const RandoHints *hs = hints_of(v);
     Ctx c;
     Counts area_k[RANDO_AREA_COUNT], all;
-    char s[160], why[96];
-    int top, lw, foot, i, a, y, nrows, content, list_top, list_bottom, row_h, head_h;
+    char s[260], why[96], ans[3][240];
+    int top, lw, foot, i, a, y, nrows, content, list_top, list_bottom, row_h, head_h, hint_h, band = 0, nans = 0;
+    int area_hints[RANDO_AREA_COUNT], area_yours[RANDO_AREA_COUNT], hints_here = 0, hints_mine = 0, here_yours = 0, mine_away = 0;
     c.out = out; c.n = 0; c.max = max; c.v = v; c.sc = v->scale > 0.5f ? v->scale : 1.0f;
 
     fill(&c, 0, 0, w, h, C_BG);
@@ -242,53 +539,109 @@ int rt_layout(const RandoTrack *t, RtView *v, int w, int h, RtItem *out, int max
         count_add(&all, t->state[i]);
     }
     if (v->area >= RANDO_AREA_COUNT) v->area = -1;
+    v->page = v->page ? 1 : 0;
+
+    /* where the hinted items in this world are (a place's hint not found yet first), and how many each area has */
+    memset(area_hints, 0, sizeof area_hints);
+    memset(area_yours, 0, sizeof area_yours);
+    for (i = 0; i < (int)RANDO_TRACK_LOCATIONS; i++) hint_at[i] = -1;
+    for (i = 0; hs && i < hs->count; i++) {
+        const RandoHint *ht = &hs->hint[i];
+        int li = ht->loc_index;
+        if (ht->for_me && !ht->found) { hints_mine++; if (!ht->in_my_world) mine_away++; }
+        if (!ht->in_my_world || li < 0 || li >= (int)RANDO_TRACK_LOCATIONS) continue;
+        if (hint_at[li] < 0 || (hs->hint[hint_at[li]].found && !ht->found)) hint_at[li] = (int16_t)i;
+        if (!place_done(t, ht)) {
+            area_hints[k_rando_logic[li].region]++; hints_here++;
+            if (ht->for_me) { area_yours[k_rando_logic[li].region]++; here_yours++; }
+        }
+    }
 
     lw = w * 32 / 100;
     if (lw < S(&c, 200)) lw = S(&c, 200);
     if (lw > S(&c, 290)) lw = S(&c, 290);
     foot = S(&c, 30);
 
-    /* ---- left: the areas (drawn first: the header and footer cover what scrolls past them) ---- */
+    /* ---- left: the Hints page, then the areas (drawn first: the header and footer cover what scrolls past them) ---- */
     {
-        int row = S(&c, 48), pane_h = h - top - foot, total = row * (RANDO_AREA_COUNT + 1);
+        int row = S(&c, 48), pane_h = h - top - foot, nrow = RANDO_AREA_COUNT + 2, total = row * nrow, r;
         int maxs = total > pane_h ? total - pane_h : 0;
         if (v->scroll_left > maxs) v->scroll_left = maxs;
         if (v->scroll_left < 0) v->scroll_left = 0;
         fill(&c, 0, top, lw, pane_h, C_PANEL);
-        for (a = -1; a < RANDO_AREA_COUNT; a++) {
-            const Counts *k = a < 0 ? &all : &area_k[a];
-            int ry = top + (a + 1) * row - v->scroll_left, sel = v->area == a;
+        for (r = 0; r < nrow; r++) {
+            int ry = top + r * row - v->scroll_left, sel, cw = 0;
             uint32_t bar = 0, sub_c = C_DIM;
+            a = r - 2;
             if (ry + row <= top || ry >= h - foot) continue;
-            if (sel) fill(&c, 0, ry, lw, row, C_SEL);
-            if (k->get) bar = C_GREEN;
-            else if (left_of(k)) bar = C_RED;
-            else if (k->total) bar = C_DONE;
-            if (bar) round_(&c, S(&c, 6), ry + S(&c, 9), S(&c, 4), row - S(&c, 18), S(&c, 2), bar);
-            text(&c, S(&c, 18), ry + S(&c, 6), lw - S(&c, 26), S(&c, 20), sel ? RT_BOLD : RT_BODY, RT_LEFT,
-                 C_TEXT, a < 0 ? "All areas" : k_rando_area_names[a]);
-            if (a >= 0 && k->total && !(t->reachable >> a & 1u)) {
-                snprintf(s, sizeof s, (t->unlocked >> a & 1u) ? "No way in yet, %d left" : "Locked, %d left", left_of(k));
-                sub_c = C_RED;
-            } else {
-                counts_text(s, sizeof s, k);
-                sub_c = k->get ? C_GREEN : left_of(k) ? C_DIM : C_FAINT;
+            if (r == 0) {                                   /* the Hints page */
+                sel = v->page == 1;
+                if (sel) fill(&c, 0, ry, lw, row, C_SEL);
+                if (hints_here + hints_mine) round_(&c, S(&c, 6), ry + S(&c, 9), S(&c, 4), row - S(&c, 18), S(&c, 2), C_ACCENT);
+                if (!hs) { snprintf(s, sizeof s, "Not in yet"); sub_c = C_FAINT; }
+                else if (hs->cost == 0) { snprintf(s, sizeof s, "Hints are free here"); sub_c = C_GREEN; }
+                else if (hs->points < 0) snprintf(s, sizeof s, "A hint costs %d points", hs->cost);
+                else {
+                    snprintf(s, sizeof s, "%d points, a hint costs %d", hs->points, hs->cost);
+                    sub_c = hs->points >= hs->cost ? C_GREEN : C_DIM;
+                }
+                cw = hint_counts(&c, lw - S(&c, 8), ry + S(&c, 6), here_yours, hints_here - here_yours);
+                text(&c, S(&c, 18), ry + S(&c, 6), lw - S(&c, 26) - cw, S(&c, 20), sel ? RT_BOLD : RT_BODY, RT_LEFT, C_TEXT, "Hints");
+                text(&c, S(&c, 18), ry + S(&c, 25), lw - S(&c, 26), S(&c, 18), RT_SMALL, RT_LEFT, sub_c, s);
+                fill(&c, 0, ry + row - 1, lw, 1, C_LINE);
+                continue;
             }
-            if (a >= 0 && t->tape_items && k->total) {
-                size_t l = strlen(s);
-                snprintf(s + l, sizeof s - l, "%s", (t->tapes >> a & 1u) ? ", has tape" : ", no tape");
+            {
+                const Counts *k = a < 0 ? &all : &area_k[a];
+                sel = !v->page && v->area == a;
+                if (sel) fill(&c, 0, ry, lw, row, C_SEL);
+                if (k->get) bar = C_GREEN;
+                else if (left_of(k)) bar = C_RED;
+                else if (k->total) bar = C_DONE;
+                if (bar) round_(&c, S(&c, 6), ry + S(&c, 9), S(&c, 4), row - S(&c, 18), S(&c, 2), bar);
+                if (a >= 0 && area_hints[a])
+                    cw = hint_counts(&c, lw - S(&c, 8), ry + S(&c, 6), area_yours[a], area_hints[a] - area_yours[a]);
+                text(&c, S(&c, 18), ry + S(&c, 6), lw - S(&c, 26) - cw, S(&c, 20), sel ? RT_BOLD : RT_BODY, RT_LEFT,
+                     C_TEXT, a < 0 ? "All areas" : k_rando_area_names[a]);
+                if (a >= 0 && k->total && !(t->reachable >> a & 1u)) {
+                    snprintf(s, sizeof s, (t->unlocked >> a & 1u) ? "No way in yet, %d left" : "Locked, %d left", left_of(k));
+                    sub_c = C_RED;
+                } else {
+                    counts_text(s, sizeof s, k);
+                    sub_c = k->get ? C_GREEN : left_of(k) ? C_DIM : C_FAINT;
+                }
+                if (a >= 0 && t->tape_items && k->total) {
+                    size_t l = strlen(s);
+                    snprintf(s + l, sizeof s - l, "%s", (t->tapes >> a & 1u) ? ", has tape" : ", no tape");
+                }
+                text(&c, S(&c, 18), ry + S(&c, 25), lw - S(&c, 26), S(&c, 18), RT_SMALL, RT_LEFT, sub_c, s);
             }
-            text(&c, S(&c, 18), ry + S(&c, 25), lw - S(&c, 26), S(&c, 18), RT_SMALL, RT_LEFT, sub_c, s);
         }
     }
 
-    /* ---- right: the checks ---- */
-    head_h = S(&c, 30); row_h = S(&c, 26);
+    /* ---- right: the checks, or the Hints page ---- */
+    head_h = S(&c, 30); row_h = S(&c, 26); hint_h = S(&c, 16);
     list_top = top + S(&c, 46);
     list_bottom = h - foot;
-    nrows = build_rows(t, v, rows, (int)(sizeof rows / sizeof rows[0]));
-    content = 0;
-    for (i = 0; i < nrows; i++) content += rows[i].is_header ? head_h : row_h;
+    if (v->page) {                                          /* the server's answer stays in view, under the toolbar */
+        answer_text(hs, s, sizeof s);
+        if (s[0]) {
+            nans = answer_lines(s, ans);
+            band = S(&c, 12) + nans * S(&c, 18) + S(&c, 8);
+            list_top += band;
+        }
+        nrows = hint_rows(&c, t, v, hrows, (int)(sizeof hrows / sizeof hrows[0]));
+        content = 0;
+        for (i = 0; i < nrows; i++) content += hrows[i].h;
+    } else {
+        nrows = build_rows(t, v, hint_at, rows, (int)(sizeof rows / sizeof rows[0]));
+        content = 0;
+        for (i = 0; i < nrows; i++) {
+            int hi = rows[i].hint;
+            content += rows[i].is_header ? head_h : row_h;
+            if (!rows[i].is_header && hi >= 0 && !place_done(t, &hs->hint[hi])) content += hint_h;
+        }
+    }
     content += S(&c, 8);
     {
         int pane_h = list_bottom - list_top, maxs = content > pane_h ? content - pane_h : 0;
@@ -297,21 +650,32 @@ int rt_layout(const RandoTrack *t, RtView *v, int w, int h, RtItem *out, int max
     }
     fill(&c, lw, top, w - lw, h - top, C_BG);
     y = list_top - v->scroll_right;
-    for (i = 0; i < nrows; i++) {
-        int rh = rows[i].is_header ? head_h : row_h, x0 = lw + S(&c, 16), right = w - S(&c, 16);
+    if (v->page) {
+        int x0 = lw + S(&c, 16), right = w - S(&c, 16);
+        for (i = 0; i < nrows; i++) {
+            if (y + hrows[i].h > list_top - hrows[i].h && y < list_bottom) hint_row(&c, t, &hrows[i], x0, right, y);
+            y += hrows[i].h;
+        }
+    } else for (i = 0; i < nrows; i++) {
+        int hi = rows[i].is_header ? -1 : rows[i].hint, x0 = lw + S(&c, 16), right = w - S(&c, 16), rh;
+        if (hi >= 0 && place_done(t, &hs->hint[hi])) hi = -1;
+        rh = rows[i].is_header ? head_h : row_h + (hi >= 0 ? hint_h : 0);
         if (y + rh > list_top - rh && y < list_bottom) {
             if (rows[i].is_header) {
                 char cnt[64];
                 const Counts *k = &rows[i].k;
                 counts_text(cnt, sizeof cnt, k);
-                text(&c, x0, y + S(&c, 8), (right - x0) * 6 / 10, S(&c, 18), RT_BOLD, RT_LEFT, C_ACCENT, rows[i].title);
+                chevron(&c, x0 + S(&c, 1), y + S(&c, 8) + S(&c, 9), rows[i].folded, C_ACCENT);
+                text(&c, x0 + S(&c, 16), y + S(&c, 8), (right - x0) * 6 / 10 - S(&c, 16), S(&c, 18), RT_BOLD, RT_LEFT,
+                     C_ACCENT, rows[i].title);
                 text(&c, x0 + (right - x0) * 6 / 10, y + S(&c, 8), (right - x0) * 4 / 10, S(&c, 18), RT_SMALL, RT_RIGHT,
                      k->get ? C_GREEN : C_FAINT, cnt);
                 fill(&c, x0, y + rh - S(&c, 3), right - x0, 1, C_LINE);
+                hit(&c, x0, y, right - x0, rh, rows[i].sect);
             } else {
                 int ix = rows[i].index, st = t->state[ix], ww, lab_w;
                 const RandoLogic *l = &k_rando_logic[ix];
-                dot(&c, x0 + S(&c, 6), y + rh / 2, S(&c, 9), state_color(st));
+                dot(&c, x0 + S(&c, 6), y + row_h / 2, S(&c, 9), state_color(st));
                 if (l->soul && v->area < 0)              /* "Soul #5: Rooftop ...", "Challenge #55: Rail, ..." */
                     snprintf(s, sizeof s, "%.*s #%d: %s", (int)strlen(k_kind_short[l->kind]) - 2, k_kind_short[l->kind],
                              l->soul, l->label);
@@ -328,19 +692,26 @@ int rt_layout(const RandoTrack *t, RtView *v, int w, int h, RtItem *out, int max
                         char num[8];
                         int nw = measure(&c, RT_BODY, "#000") + S(&c, 12);
                         snprintf(num, sizeof num, "#%d", l->soul);
-                        text(&c, lx, y, nw, rh, RT_BODY, RT_LEFT, st == RANDO_TR_DONE ? C_FAINT : C_DIM, num);
+                        text(&c, lx, y, nw, row_h, RT_BODY, RT_LEFT, st == RANDO_TR_DONE ? C_FAINT : C_DIM, num);
                         lx += nw;
                     }
                     lab_w = right - lx - ww - (ww ? S(&c, 10) : 0);
-                    text(&c, lx, y, lab_w, rh, RT_BODY, RT_LEFT, st == RANDO_TR_DONE ? C_FAINT : C_TEXT, s);
+                    text(&c, lx, y, lab_w, row_h, RT_BODY, RT_LEFT, st == RANDO_TR_DONE ? C_FAINT : C_TEXT, s);
+                    if (hi >= 0) {                       /* a hinted item is here: whose, and what */
+                        char what[160];
+                        hint_item_text(what, sizeof what, &hs->hint[hi], "your");
+                        snprintf(s, sizeof s, "Hint: %s", what);
+                        text(&c, lx, y + row_h - S(&c, 5), right - lx, hint_h, RT_SMALL, RT_LEFT,
+                             hs->hint[hi].for_me ? C_ACCENT : C_OTHERS, s);
+                    }
                 }
-                if (ww) text(&c, right - ww, y, ww, rh, RT_SMALL, RT_RIGHT,
+                if (ww) text(&c, right - ww, y, ww, row_h, RT_SMALL, RT_RIGHT,
                              st == RANDO_TR_HELD ? C_AMBER : st == RANDO_TR_DONE ? C_FAINT : 0xD98A93u, why);
             }
         }
         y += rh;
     }
-    if (!nrows) {
+    if (!nrows && !v->page) {
         const char *msg = !all.total ? "No checks in this seed" :
                           v->only_get ? "Nothing to get here right now" : "Nothing left here";
         text(&c, lw, list_top + S(&c, 40), w - lw, S(&c, 24), RT_BODY, RT_CENTER, C_DIM, msg);
@@ -357,12 +728,22 @@ int rt_layout(const RandoTrack *t, RtView *v, int w, int h, RtItem *out, int max
         w2 = measure(&c, RT_SMALL, "Can get now") + S(&c, 28);
         w3 = measure(&c, RT_SMALL, "Hide done") + S(&c, 28);
         w4 = measure(&c, RT_SMALL, "Always on top") + S(&c, 28);
-        pill(&c, x, y0, w1, ph, !v->only_get, RT_ID_FILTER_ALL, "All");
-        pill(&c, x + w1 + S(&c, 6), y0, w2, ph, v->only_get, RT_ID_FILTER_GET, "Can get now");
-        x += w1 + w2 + S(&c, 18);
+        if (!v->page) {
+            pill(&c, x, y0, w1, ph, !v->only_get, RT_ID_FILTER_ALL, "All");
+            pill(&c, x + w1 + S(&c, 6), y0, w2, ph, v->only_get, RT_ID_FILTER_GET, "Can get now");
+            x += w1 + w2 + S(&c, 18);
+        }
         pill(&c, x, y0, w3, ph, v->hide_done, RT_ID_HIDE_DONE, "Hide done");
         if (x + w3 + S(&c, 12) + w4 <= w - S(&c, 16))
             pill(&c, w - S(&c, 16) - w4, y0, w4, ph, v->on_top, RT_ID_ON_TOP, "Always on top");
+    }
+    if (band) {                                             /* the server's answer */
+        int bx = lw + S(&c, 16), bw = w - lw - S(&c, 32), by = top + S(&c, 46), k;
+        int asking = hs && hs->asking[0];
+        round_(&c, bx, by, bw, band - S(&c, 8), S(&c, 8), C_CHIP);
+        for (k = 0; k < nans; k++)
+            text(&c, bx + S(&c, 12), by + S(&c, 6) + k * S(&c, 18), bw - S(&c, 24), S(&c, 18), RT_SMALL, RT_LEFT,
+                 asking ? C_DIM : k == 0 ? C_TEXT : C_DIM, ans[k]);
     }
     fill(&c, lw, top, 1, h - top, C_LINE);
     fill(&c, 0, h - foot, w, foot, C_BAR);
@@ -378,7 +759,9 @@ int rt_layout(const RandoTrack *t, RtView *v, int w, int h, RtItem *out, int max
             text(&c, x + S(&c, 13), h - foot, tw + S(&c, 2), foot, RT_SMALL, RT_LEFT, C_DIM, legend[k]);
             x += S(&c, 13) + tw + S(&c, 14);
         }
-        snprintf(s, sizeof s, "%d to get, %d left of %d", all.get, left_of(&all), all.total);
+        if (v->page) snprintf(s, sizeof s, "In your world: %d for you, %d for others; %d of yours elsewhere", here_yours,
+                              hints_here - here_yours, mine_away);
+        else snprintf(s, sizeof s, "%d to get, %d left of %d", all.get, left_of(&all), all.total);
         text(&c, w * 6 / 10, h - foot, w * 4 / 10 - S(&c, 14), foot, RT_SMALL, RT_RIGHT, C_DIM, s);
     }
 
@@ -386,19 +769,27 @@ int rt_layout(const RandoTrack *t, RtView *v, int w, int h, RtItem *out, int max
     hit(&c, 0, top, lw, h - top - foot, RT_ID_LEFT_PANE);
     hit(&c, lw, list_top, w - lw, list_bottom - list_top, RT_ID_RIGHT_PANE);
     {
-        int row = S(&c, 48);
-        for (a = -1; a < RANDO_AREA_COUNT; a++) {
-            int ry = top + (a + 1) * row - v->scroll_left, y0 = ry < top ? top : ry, y1 = ry + row;
+        int row = S(&c, 48), r;
+        for (r = 0; r < RANDO_AREA_COUNT + 2; r++) {
+            int ry = top + r * row - v->scroll_left, y0 = ry < top ? top : ry, y1 = ry + row;
             if (y1 > h - foot) y1 = h - foot;
-            if (y1 > y0) hit(&c, 0, y0, lw, y1 - y0, a < 0 ? RT_ID_ALL_AREAS : RT_ID_AREA0 + a);
+            if (y1 > y0) hit(&c, 0, y0, lw, y1 - y0, r == 0 ? RT_ID_HINTS : r == 1 ? RT_ID_ALL_AREAS : RT_ID_AREA0 + r - 2);
         }
     }
-    /* the toolbar's pills come after the panes, so they win (they were added above, add them again on top) */
+    /* the toolbar's pills and the Hint buttons come after the panes, so they win (they were added above, add them
+       again on top; a button only where the list shows it) */
     {
         int k, n = c.n;
-        for (k = 0; k < n; k++)
-            if (out[k].op == RT_HIT && out[k].id >= RT_ID_FILTER_ALL && out[k].id <= RT_ID_ON_TOP)
-                hit(&c, out[k].x, out[k].y, out[k].w, out[k].h, out[k].id);
+        for (k = 0; k < n; k++) {
+            RtItem *it = &out[k];
+            if (it->op != RT_HIT) continue;
+            if (it->id >= RT_ID_FILTER_ALL && it->id <= RT_ID_ON_TOP) hit(&c, it->x, it->y, it->w, it->h, it->id);
+            else if (it->id >= RT_ID_HINT0 || (it->id >= RT_ID_SECT_KIND0 && it->id < RT_ID_SECT_END)) {
+                int y0 = it->y < list_top ? list_top : it->y, y1 = it->y + it->h > list_bottom ? list_bottom : it->y + it->h;
+                if (y1 > y0) hit(&c, it->x, y0, it->w, y1 - y0, it->id);
+                it->w = 0;                       /* the first one, unclipped, hits nothing */
+            }
+        }
     }
     return c.n;
 }
@@ -415,10 +806,17 @@ int rt_hit(const RtItem *items, int n, int x, int y)
 
 int rt_click(RtView *v, int id)
 {
+    if (id == RT_ID_HINTS) {
+        if (v->page == 1) return 0;
+        v->page = 1;
+        v->scroll_right = 0;
+        return 1;
+    }
     if (id == RT_ID_ALL_AREAS || (id >= RT_ID_AREA0 && id < RT_ID_AREA0 + RANDO_AREA_COUNT)) {
         int a = id == RT_ID_ALL_AREAS ? -1 : id - RT_ID_AREA0;
-        if (v->area == a) return 0;
+        if (v->area == a && !v->page) return 0;
         v->area = a;
+        v->page = 0;
         v->scroll_right = 0;
         return 1;
     }
@@ -429,9 +827,17 @@ int rt_click(RtView *v, int id)
         v->scroll_right = 0;
         return 1;
     }
+    if (id >= RT_ID_SECT_KIND0 && id < RT_ID_SECT_AREA0) { v->fold_kinds ^= 1u << (id - RT_ID_SECT_KIND0); return 1; }
+    if (id >= RT_ID_SECT_AREA0 && id < RT_ID_SECT_HINT0) { v->fold_areas ^= 1u << ((id - RT_ID_SECT_AREA0) & 31); return 1; }
+    if (id >= RT_ID_SECT_HINT0 && id < RT_ID_SECT_END) { v->fold_hints ^= 1u << ((id - RT_ID_SECT_HINT0) & 31); return 1; }
     if (id == RT_ID_HIDE_DONE) { v->hide_done = !v->hide_done; v->scroll_right = 0; return 1; }
     if (id == RT_ID_ON_TOP) { v->on_top = !v->on_top; return 1; }
     return 0;
+}
+
+const char *rt_hint_item(int id)
+{
+    return id >= RT_ID_HINT0 && id < RT_ID_HINT0 + RT_ITEMS ? k_rando_items[id - RT_ID_HINT0].name : NULL;
 }
 
 int rt_wheel(RtView *v, const RtItem *items, int n, int x, int y, int notches)

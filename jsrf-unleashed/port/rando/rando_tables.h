@@ -1549,7 +1549,7 @@ static const RandoConnection k_rando_connections[] = {
 };
 #define RANDO_CONNECTIONS (sizeof k_rando_connections / sizeof k_rando_connections[0])
 #define RANDO_TOWER_PARENT 1   /* Shibuya Terminal: Gouji's Tower is entered from here */
-#define RANDO_RELEASE "1.9a"
+#define RANDO_RELEASE "1.10a"
 typedef struct { uint8_t bit; int64_t location; const char *name; } RandoSoulCheck;
 static const RandoSoulCheck k_rando_soul_checks[] = {
     {   4, 7450000, "Dogenzaka Hill - Soul - Rooftop after the first two tags" },
@@ -2500,72 +2500,74 @@ static const uint32_t k_rando_area_souls[RANDO_AREA_COUNT][8] = {   /* soul bits
     { 0x06000000, 0x00600000, 0x00020000, 0x00003000, 0x00000300, 0x00000000, 0x00000000, 0x00000000 },   /* Sky Dinosaurian Square */
 };
 enum { RANDO_ITEM_OTHER, RANDO_ITEM_AREA, RANDO_ITEM_CHAR, RANDO_ITEM_SOUL, RANDO_ITEM_CANS, RANDO_ITEM_HEALTH,
-       RANDO_ITEM_TOWER, RANDO_ITEM_TAPE, RANDO_ITEM_TRAP };
+       RANDO_ITEM_TOWER, RANDO_ITEM_TAPE, RANDO_ITEM_TRAP, RANDO_ITEM_HINT_POINTS };
 /* arg: area index, character id or trap; flags: the item's classification as the server sends it (Item.flags:
  * 1 progression, 2 useful, 4 trap) */
-typedef struct { int64_t item; uint8_t kind, arg, flags; } RandoItem;
+typedef struct { int64_t item; uint8_t kind, arg, flags; const char *name; } RandoItem;   /* name: as the world
+                                                                                    names it (for !hint) */
 static const RandoItem k_rando_items[] = {
-    { 7450000, RANDO_ITEM_AREA, 0, 1 },   /* Dogenzaka Hill Unlock */
-    { 7450001, RANDO_ITEM_AREA, 1, 1 },   /* Shibuya Terminal Unlock */
-    { 7450002, RANDO_ITEM_AREA, 2, 1 },   /* Chuo Street Unlock */
-    { 7450003, RANDO_ITEM_AREA, 3, 1 },   /* Hikage Street Unlock */
-    { 7450004, RANDO_ITEM_AREA, 4, 1 },   /* Kibogaoka Hill Unlock */
-    { 7450005, RANDO_ITEM_AREA, 5, 1 },   /* Rokkaku-dai Heights Unlock */
-    { 7450006, RANDO_ITEM_AREA, 6, 1 },   /* 99th Street Unlock */
-    { 7450007, RANDO_ITEM_AREA, 7, 1 },   /* Skyscraper District and Pharaoh Park Unlock */
-    { 7450008, RANDO_ITEM_AREA, 8, 1 },   /* Tokyo Underground Sewage Facility Unlock */
-    { 7450009, RANDO_ITEM_AREA, 9, 1 },   /* Fortified Residential Zone Unlock */
-    { 7450010, RANDO_ITEM_AREA, 10, 1 },   /* Bottom Point of Sewage Facility Unlock */
-    { 7450011, RANDO_ITEM_AREA, 11, 1 },   /* Highway Zero Unlock */
-    { 7450012, RANDO_ITEM_AREA, 12, 1 },   /* Sky Dinosaurian Square Unlock */
-    { 7450500, RANDO_ITEM_TOWER, 0, 1 },   /* Gouji's Tower Unlock */
-    { 7450900, RANDO_ITEM_SOUL, 0, 1 },   /* Graffiti Soul */
-    { 7451000, RANDO_ITEM_CANS, 0, 0 },   /* Spray Can Refill */
-    { 7451001, RANDO_ITEM_HEALTH, 0, 0 },   /* Health Refill */
-    { 7451100, RANDO_ITEM_TRAP, 0, 4 },   /* Spray Can Spill */
-    { 7451102, RANDO_ITEM_TRAP, 2, 4 },   /* Leaky Cans */
-    { 7451103, RANDO_ITEM_TRAP, 3, 4 },   /* Backwards Day */
-    { 7451104, RANDO_ITEM_TRAP, 4, 4 },   /* Butterfingers */
-    { 7451105, RANDO_ITEM_TRAP, 5, 4 },   /* Speed Limit */
-    { 7451106, RANDO_ITEM_TRAP, 6, 4 },   /* Death's Door */
-    { 7451107, RANDO_ITEM_TRAP, 7, 4 },   /* Auto Boost */
-    { 7452000, RANDO_ITEM_CHAR, 0, 2 },   /* Beat */
-    { 7452001, RANDO_ITEM_CHAR, 1, 2 },   /* Corn */
-    { 7452002, RANDO_ITEM_CHAR, 2, 2 },   /* Gum */
-    { 7452003, RANDO_ITEM_CHAR, 3, 2 },   /* Combo */
-    { 7452004, RANDO_ITEM_CHAR, 4, 2 },   /* Rhyth */
-    { 7452005, RANDO_ITEM_CHAR, 5, 2 },   /* Soda */
-    { 7452006, RANDO_ITEM_CHAR, 6, 2 },   /* Yoyo */
-    { 7452007, RANDO_ITEM_CHAR, 7, 2 },   /* NT-3000 */
-    { 7452008, RANDO_ITEM_CHAR, 8, 2 },   /* Garam */
-    { 7452009, RANDO_ITEM_CHAR, 9, 2 },   /* Boogie */
-    { 7452010, RANDO_ITEM_CHAR, 10, 2 },   /* Cube */
-    { 7452011, RANDO_ITEM_CHAR, 11, 2 },   /* Love Shockers */
-    { 7452012, RANDO_ITEM_CHAR, 12, 2 },   /* Poison Jam */
-    { 7452013, RANDO_ITEM_CHAR, 13, 2 },   /* Noise Tanks */
-    { 7452014, RANDO_ITEM_CHAR, 14, 2 },   /* Immortals */
-    { 7452015, RANDO_ITEM_CHAR, 15, 2 },   /* Doom Riders */
-    { 7452016, RANDO_ITEM_CHAR, 16, 2 },   /* Rapid 99 */
-    { 7452017, RANDO_ITEM_CHAR, 17, 2 },   /* Pots */
-    { 7452018, RANDO_ITEM_CHAR, 18, 2 },   /* Gouji */
-    { 7452019, RANDO_ITEM_CHAR, 19, 2 },   /* Roboy */
-    { 7452020, RANDO_ITEM_CHAR, 20, 2 },   /* Clutch */
-    { 7452021, RANDO_ITEM_CHAR, 21, 2 },   /* Jazz */
-    { 7452022, RANDO_ITEM_CHAR, 22, 2 },   /* A.KU.MU */
-    { 7452023, RANDO_ITEM_CHAR, 23, 2 },   /* Zero Beat */
-    { 7453000, RANDO_ITEM_TAPE, 1, 1 },   /* Shibuya Terminal Mystery Tape */
-    { 7453001, RANDO_ITEM_TAPE, 2, 1 },   /* Chuo Street Mystery Tape */
-    { 7453002, RANDO_ITEM_TAPE, 0, 1 },   /* Dogenzaka Hill Mystery Tape */
-    { 7453003, RANDO_ITEM_TAPE, 3, 1 },   /* Hikage Street Mystery Tape */
-    { 7453004, RANDO_ITEM_TAPE, 5, 1 },   /* Rokkaku-dai Heights Mystery Tape */
-    { 7453005, RANDO_ITEM_TAPE, 8, 1 },   /* Tokyo Underground Sewage Facility Mystery Tape */
-    { 7453006, RANDO_ITEM_TAPE, 4, 1 },   /* Kibogaoka Hill Mystery Tape */
-    { 7453007, RANDO_ITEM_TAPE, 10, 1 },   /* Bottom Point of Sewage Facility Mystery Tape */
-    { 7453008, RANDO_ITEM_TAPE, 9, 1 },   /* Fortified Residential Zone Mystery Tape */
-    { 7453009, RANDO_ITEM_TAPE, 6, 1 },   /* 99th Street Mystery Tape */
-    { 7453010, RANDO_ITEM_TAPE, 12, 1 },   /* Sky Dinosaurian Square Mystery Tape */
-    { 7453011, RANDO_ITEM_TAPE, 11, 1 },   /* Highway Zero Mystery Tape */
-    { 7453012, RANDO_ITEM_TAPE, 7, 1 },   /* Skyscraper District and Pharaoh Park Mystery Tape */
+    { 7450000, RANDO_ITEM_AREA, 0, 1, "Dogenzaka Hill Unlock" },
+    { 7450001, RANDO_ITEM_AREA, 1, 1, "Shibuya Terminal Unlock" },
+    { 7450002, RANDO_ITEM_AREA, 2, 1, "Chuo Street Unlock" },
+    { 7450003, RANDO_ITEM_AREA, 3, 1, "Hikage Street Unlock" },
+    { 7450004, RANDO_ITEM_AREA, 4, 1, "Kibogaoka Hill Unlock" },
+    { 7450005, RANDO_ITEM_AREA, 5, 1, "Rokkaku-dai Heights Unlock" },
+    { 7450006, RANDO_ITEM_AREA, 6, 1, "99th Street Unlock" },
+    { 7450007, RANDO_ITEM_AREA, 7, 1, "Skyscraper District and Pharaoh Park Unlock" },
+    { 7450008, RANDO_ITEM_AREA, 8, 1, "Tokyo Underground Sewage Facility Unlock" },
+    { 7450009, RANDO_ITEM_AREA, 9, 1, "Fortified Residential Zone Unlock" },
+    { 7450010, RANDO_ITEM_AREA, 10, 1, "Bottom Point of Sewage Facility Unlock" },
+    { 7450011, RANDO_ITEM_AREA, 11, 1, "Highway Zero Unlock" },
+    { 7450012, RANDO_ITEM_AREA, 12, 1, "Sky Dinosaurian Square Unlock" },
+    { 7450500, RANDO_ITEM_TOWER, 0, 1, "Gouji's Tower Unlock" },
+    { 7450900, RANDO_ITEM_SOUL, 0, 1, "Graffiti Soul" },
+    { 7451000, RANDO_ITEM_CANS, 0, 0, "Spray Can Refill" },
+    { 7451001, RANDO_ITEM_HEALTH, 0, 0, "Health Refill" },
+    { 7451100, RANDO_ITEM_TRAP, 0, 4, "Spray Can Spill" },
+    { 7451102, RANDO_ITEM_TRAP, 2, 4, "Leaky Cans" },
+    { 7451103, RANDO_ITEM_TRAP, 3, 4, "Backwards Day" },
+    { 7451104, RANDO_ITEM_TRAP, 4, 4, "Butterfingers" },
+    { 7451105, RANDO_ITEM_TRAP, 5, 4, "Speed Limit" },
+    { 7451106, RANDO_ITEM_TRAP, 6, 4, "Death's Door" },
+    { 7451107, RANDO_ITEM_TRAP, 7, 4, "Auto Boost" },
+    { 7451200, RANDO_ITEM_HINT_POINTS, 0, 0, "Hint Points" },
+    { 7452000, RANDO_ITEM_CHAR, 0, 2, "Beat" },
+    { 7452001, RANDO_ITEM_CHAR, 1, 2, "Corn" },
+    { 7452002, RANDO_ITEM_CHAR, 2, 2, "Gum" },
+    { 7452003, RANDO_ITEM_CHAR, 3, 2, "Combo" },
+    { 7452004, RANDO_ITEM_CHAR, 4, 2, "Rhyth" },
+    { 7452005, RANDO_ITEM_CHAR, 5, 2, "Soda" },
+    { 7452006, RANDO_ITEM_CHAR, 6, 2, "Yoyo" },
+    { 7452007, RANDO_ITEM_CHAR, 7, 2, "NT-3000" },
+    { 7452008, RANDO_ITEM_CHAR, 8, 2, "Garam" },
+    { 7452009, RANDO_ITEM_CHAR, 9, 2, "Boogie" },
+    { 7452010, RANDO_ITEM_CHAR, 10, 2, "Cube" },
+    { 7452011, RANDO_ITEM_CHAR, 11, 2, "Love Shockers" },
+    { 7452012, RANDO_ITEM_CHAR, 12, 2, "Poison Jam" },
+    { 7452013, RANDO_ITEM_CHAR, 13, 2, "Noise Tanks" },
+    { 7452014, RANDO_ITEM_CHAR, 14, 2, "Immortals" },
+    { 7452015, RANDO_ITEM_CHAR, 15, 2, "Doom Riders" },
+    { 7452016, RANDO_ITEM_CHAR, 16, 2, "Rapid 99" },
+    { 7452017, RANDO_ITEM_CHAR, 17, 2, "Pots" },
+    { 7452018, RANDO_ITEM_CHAR, 18, 2, "Gouji" },
+    { 7452019, RANDO_ITEM_CHAR, 19, 2, "Roboy" },
+    { 7452020, RANDO_ITEM_CHAR, 20, 2, "Clutch" },
+    { 7452021, RANDO_ITEM_CHAR, 21, 2, "Jazz" },
+    { 7452022, RANDO_ITEM_CHAR, 22, 2, "A.KU.MU" },
+    { 7452023, RANDO_ITEM_CHAR, 23, 2, "Zero Beat" },
+    { 7453000, RANDO_ITEM_TAPE, 1, 1, "Shibuya Terminal Mystery Tape" },
+    { 7453001, RANDO_ITEM_TAPE, 2, 1, "Chuo Street Mystery Tape" },
+    { 7453002, RANDO_ITEM_TAPE, 0, 1, "Dogenzaka Hill Mystery Tape" },
+    { 7453003, RANDO_ITEM_TAPE, 3, 1, "Hikage Street Mystery Tape" },
+    { 7453004, RANDO_ITEM_TAPE, 5, 1, "Rokkaku-dai Heights Mystery Tape" },
+    { 7453005, RANDO_ITEM_TAPE, 8, 1, "Tokyo Underground Sewage Facility Mystery Tape" },
+    { 7453006, RANDO_ITEM_TAPE, 4, 1, "Kibogaoka Hill Mystery Tape" },
+    { 7453007, RANDO_ITEM_TAPE, 10, 1, "Bottom Point of Sewage Facility Mystery Tape" },
+    { 7453008, RANDO_ITEM_TAPE, 9, 1, "Fortified Residential Zone Mystery Tape" },
+    { 7453009, RANDO_ITEM_TAPE, 6, 1, "99th Street Mystery Tape" },
+    { 7453010, RANDO_ITEM_TAPE, 12, 1, "Sky Dinosaurian Square Mystery Tape" },
+    { 7453011, RANDO_ITEM_TAPE, 11, 1, "Highway Zero Mystery Tape" },
+    { 7453012, RANDO_ITEM_TAPE, 7, 1, "Skyscraper District and Pharaoh Park Mystery Tape" },
 };
 #define RANDO_ITEMS (sizeof k_rando_items / sizeof k_rando_items[0])
 #endif

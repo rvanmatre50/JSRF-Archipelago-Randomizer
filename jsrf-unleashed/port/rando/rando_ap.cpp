@@ -12,20 +12,25 @@
  * and sends checks (rando_ap_send), so nothing here touches the game's memory.
  * Two callbacks are the fork's own additions to APCpp (apcpp-fork.patch): the
  * slot's unchecked locations, and "the Connected packet is fully handled". */
+#include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <set>
 #include <string>
 #include <system_error>
 #include "Archipelago.h"
+#include <json/json.h>                                   /* jsoncpp, built with APCpp */
 extern "C" {
 #include "rando/rando.h"
 #include "rando/rando_tables.h"
+#include "rando/rando_track.h"
 }
 
 extern std::filesystem::path datapkg_cache_dir;          /* APCpp: where it keeps the item name lists */
@@ -33,6 +38,7 @@ extern int ap_player_team;                               /* APCpp: our team, fro
 extern AP_RoomInfo lib_room_info;                        /* APCpp: the RoomInfo packet (AP_GetRoomInfo refuses it until
                                                             the Connected packet has been handled) */
 std::string getItemName(std::string game, int64_t id);   /* APCpp */
+std::string getLocationName(std::string game, int64_t id);   /* APCpp */
 AP_NetworkPlayer getPlayer(int team, int slot);          /* APCpp: a slot's player (team ignored) */
 
 namespace {
@@ -42,6 +48,7 @@ std::deque<Received> g_received;          /* network thread -> game thread */
 int g_next_index;                         /* network thread: the next item's place in the server's list */
 std::string g_server, g_slot, g_password;
 std::set<int64_t> g_missing, g_checked;   /* the slot's locations (network thread -> game thread) */
+std::map<int64_t, int> g_loc_flags;       /* scouted locations' item flags (the souls, at connect) */
 RandoSlotInfo g_info, g_pending;          /* g_info: what the game thread reads; g_pending: being filled */
 int g_gen;                                /* Connected packets handled */
 bool g_death_in;                          /* a death from another player, not taken yet */
@@ -50,6 +57,108 @@ struct Sent { std::string item, player; int flags; };
 std::deque<Sent> g_sent;                  /* items this slot found for other players (network thread -> game thread) */
 int g_sent_dropped;                       /* beyond SENT_KEEP waiting: counted, not kept */
 const size_t SENT_KEEP = 64;
+
+/* hints (see rando_track.h): the server's list for this slot, kept by the network thread */
+RandoHints g_hints;
+unsigned g_hints_serial;
+std::string g_hint_key;                   /* "_read_hints_<team>_<slot>", watched since the Connected packet */
+std::chrono::steady_clock::time_point g_asked;   /* when a hint was last asked for here */
+const auto ANSWER_WINDOW = std::chrono::seconds(20);   /* the server's lines after an ask are its answer */
+
+/* Hint Points (apworld data.py): items worth Hint Points Value percent of a hint each; the server can't add hint points,
+   so this slot keeps the balance: server points + items x value% x cost - what it has spent itself, the last kept in the
+   server's data storage (g_hp_key). A hint the server's own points can't pay for is made with CreateHints, which the
+   server allows at no cost for this slot's own items, at the place slot data "hint_targets" names for the item. */
+struct HintTarget { int player; int64_t location; };
+std::map<int64_t, HintTarget> g_hint_targets;   /* item id -> where it is (slot data) */
+int g_hp_items;                                 /* Hint Points items received */
+int g_hp_value = 25;                            /* percent of a hint each (slot data hint_points_value) */
+int g_hp_spent;                                 /* points spent by CreateHints (data storage) */
+std::string g_hp_key;                           /* "JSRF_hint_points_spent_<team>_<slot>" */
+
+/* the server's points, what a hint costs, the bonus and the total, as rando_ap_hints shows them (under g_mu) */
+void hint_points_now(int *server, int *cost, int *bonus, int *total)
+{
+    size_t locations = g_missing.size() + g_checked.size();
+    int pct = lib_room_info.hint_cost;
+    *server = AP_GetHintPoints();
+    *cost = pct > 0 ? std::max(1, (int)(pct * 0.01 * (double)locations)) : 0;
+    *bonus = (int)((int64_t)g_hp_items * g_hp_value * *cost / 100);
+    *total = *server < 0 ? -1 : std::max(0, *server + *bonus - g_hp_spent);
+}
+
+void hints_reset()                        /* under g_mu */
+{
+    memset(&g_hints, 0, sizeof g_hints);
+    g_hint_key.clear();
+    g_hp_key.clear();
+    g_hp_items = 0;
+    g_hp_spent = 0;
+    g_hints_serial++;
+}
+
+int item_index(int64_t id)
+{
+    for (size_t i = 0; i < sizeof k_rando_items / sizeof k_rando_items[0]; i++)
+        if (k_rando_items[i].item == id) return (int)i;
+    return -1;
+}
+
+int location_index(int64_t id)
+{
+    for (size_t i = 0; i < sizeof k_rando_locations / sizeof k_rando_locations[0]; i++)
+        if (k_rando_locations[i].location == id) return (int)i;
+    return -1;
+}
+
+/* the server's hint list (a JSON list of Hint objects: receiving_player, finding_player, location, item, found,
+   entrance, item_flags, status), on the network thread: names looked up here, like APCpp does for its messages */
+void hints_take(const std::string &json)
+{
+    Json::Value v;
+    Json::CharReaderBuilder b;
+    std::string err;
+    std::unique_ptr<Json::CharReader> r(b.newCharReader());
+    if (!r->parse(json.data(), json.data() + json.size(), &v, &err) || !v.isArray()) {
+        fprintf(stderr, "[RANDO] the server's hint list could not be read (%s)\n", err.c_str());
+        return;
+    }
+    int me = AP_GetPlayerID(), n = 0, mine = 0, here = 0, over = 0;
+    static RandoHint list[RANDO_HINTS_MAX];
+    for (const Json::Value &e : v) {
+        if (!e.isObject()) continue;
+        int recv = e.get("receiving_player", 0).asInt(), find = e.get("finding_player", 0).asInt();
+        if (recv != me && find != me) continue;        /* the server only sends ours; just in case */
+        if (n >= RANDO_HINTS_MAX) { over++; continue; }
+        RandoHint &h = list[n++];
+        memset(&h, 0, sizeof h);
+        h.item = e.get("item", 0).asInt64();
+        h.location = e.get("location", 0).asInt64();
+        h.for_me = recv == me;
+        h.in_my_world = find == me;
+        h.found = e.get("found", false).asBool();
+        h.status = (uint8_t)e.get("status", 0).asInt();
+        h.flags = (uint8_t)e.get("item_flags", 0).asInt();
+        h.item_index = (int16_t)(h.for_me ? item_index(h.item) : -1);
+        h.loc_index = (int16_t)(h.in_my_world ? location_index(h.location) : -1);
+        std::string item = h.item_index >= 0 ? k_rando_items[h.item_index].name : getItemName(getPlayer(0, recv).game, h.item);
+        std::string where = h.loc_index >= 0 ? k_rando_locations[h.loc_index].name
+                                             : getLocationName(getPlayer(0, find).game, h.location);
+        std::string who = !h.for_me ? getPlayer(0, recv).alias : !h.in_my_world ? getPlayer(0, find).alias : std::string();
+        snprintf(h.item_name, sizeof h.item_name, "%s", item.c_str());
+        snprintf(h.location_name, sizeof h.location_name, "%s", where.c_str());
+        snprintf(h.player, sizeof h.player, "%s", who.c_str());
+        snprintf(h.entrance, sizeof h.entrance, "%s", e.get("entrance", "").asString().c_str());
+        mine += h.for_me; here += h.in_my_world;
+    }
+    std::lock_guard<std::mutex> lock(g_mu);
+    memcpy(g_hints.hint, list, sizeof list[0] * (size_t)n);
+    g_hints.count = n;
+    g_hints.on = 1;
+    g_hints_serial++;
+    fprintf(stderr, "[RANDO] hints: %d (%d for this slot, %d in its world)%s\n", n, mine, here,
+            over ? ", more than the tracker keeps" : "");
+}
 
 /* "Dogenzaka Hill" (a JSON string) -> its index in k_rando_area_names, -1 if none */
 int area_index(const std::string &json)
@@ -133,17 +242,38 @@ extern "C" int rando_ap_init(const char *data_dir)
         g_next_index = 0;                 /* the server sends the whole list again */
         g_received.clear();
         g_missing.clear(); g_checked.clear();
+        g_loc_flags.clear();
         g_info.ready = 0;                 /* until the packet is fully handled */
         memset(&g_pending, 0, sizeof g_pending);
         g_pending.start_area = -1;
         g_pending.start_chars = RANDO_START_CHARS_DEFAULT;
         g_pending.character_unlocks = -1;
+        hints_reset();
     });
     AP_SetLocationMissingCallback([](int64_t loc) {
         std::lock_guard<std::mutex> lock(g_mu);
         g_missing.insert(loc);
     });
     AP_SetConnectedCallback([] {
+        std::string key = "_read_hints_" + std::to_string(ap_player_team) + "_" + std::to_string(AP_GetPlayerID());
+        std::string hp_key = "JSRF_hint_points_spent_" + std::to_string(ap_player_team) + "_" + std::to_string(AP_GetPlayerID());
+        {
+            std::lock_guard<std::mutex> lock(g_mu);
+            g_hint_key = key;
+            g_hp_key = hp_key;
+        }
+        AP_GetAndNotifyRaw(key);          /* the list now (Retrieved) and on every change (SetReply) */
+        AP_GetAndNotifyRaw(hp_key);       /* the Hint Points spent here (null until the first) */
+        {   /* what the souls not yet found hold, for their glow (rando_soul_glow): scouted, no hints made. Only this
+               slot's own locations: the server takes none it doesn't know */
+            std::set<int64_t> souls;
+            {
+                std::lock_guard<std::mutex> lock(g_mu);
+                for (size_t i = 0; i < RANDO_SOUL_CHECKS; i++)
+                    if (g_missing.count(k_rando_soul_checks[i].location)) souls.insert(k_rando_soul_checks[i].location);
+            }
+            if (!souls.empty()) AP_SendLocationScouts(souls, 0);
+        }
         std::lock_guard<std::mutex> lock(g_mu);
         g_pending.team = ap_player_team;
         g_pending.slot_id = AP_GetPlayerID();
@@ -167,16 +297,69 @@ extern "C" int rando_ap_init(const char *data_dir)
         if (from == RANDO_FROM_PLAYER && who.empty()) from = RANDO_FROM_SERVER;
         std::lock_guard<std::mutex> lock(g_mu);
         g_received.push_back({g_next_index++, item, notify, flags, from, name, who});
+        { int k = item_index(item);
+          if (k >= 0 && k_rando_items[k].kind == RANDO_ITEM_HINT_POINTS) { g_hp_items++; g_hints_serial++; } }
+    });
+    AP_SetLocationInfoCallback([](std::vector<AP_NetworkItem> items) {   /* the souls' scout */
+        std::lock_guard<std::mutex> lock(g_mu);
+        for (const AP_NetworkItem &it : items) g_loc_flags[it.location] = it.flags;
+        fprintf(stderr, "[RANDO] scouted %zu soul locations (for their glow)\n", items.size());
     });
     AP_SetLocationCheckedCallback([](int64_t loc) {   /* on Connected, and on each RoomUpdate after a check */
         std::lock_guard<std::mutex> lock(g_mu);
         g_checked.insert(loc);
         g_missing.erase(loc);
     });
+    AP_SetRetrievedCallback([](std::string key, std::string json) {
+        {
+            std::lock_guard<std::mutex> lock(g_mu);
+            if (key == g_hp_key && !key.empty()) {
+                g_hp_spent = atoi(json.c_str());   /* "null" (never spent) reads 0 */
+                g_hints_serial++;
+                fprintf(stderr, "[RANDO] hint points spent by this slot (kept on the server): %d\n", g_hp_spent);
+                return;
+            }
+            if (key != g_hint_key) return;
+        }
+        hints_take(json);
+    });
+    AP_RegisterSetReplyCallback([](AP_SetReply r) {
+        {
+            std::lock_guard<std::mutex> lock(g_mu);
+            if (!r.value) return;
+            if (r.key == g_hp_key && !r.key.empty()) {
+                g_hp_spent = atoi(static_cast<std::string *>(r.value)->c_str());
+                g_hints_serial++;
+                return;
+            }
+            if (r.key != g_hint_key) return;
+        }
+        hints_take(*static_cast<std::string *>(r.value));
+    });
     AP_SetLoggingCallback([](std::string s) { fprintf(stderr, "[AP] %s\n", s.c_str()); });
     /* The server's messages (APCpp's thread). Kept: an item this slot found going to another player. APCpp already
        leaves out the ones that come to us (those arrive as received items). */
     AP_SetMessageCallback([](const AP_Message &m) {
+        /* the answer to a hint asked here: the hint itself (the item asked for, wherever it is), then maybe a line
+           of the server's own ("Hint was previously used ...", "You can't afford the hint ...") */
+        if ((m.type == AP_MessageType::Plaintext && m.json_type == "CommandResult") || m.type == AP_MessageType::Hint) {
+            std::lock_guard<std::mutex> lock(g_mu);
+            if (std::chrono::steady_clock::now() - g_asked > ANSWER_WINDOW) return;
+            std::string line = m.text;
+            if (m.type == AP_MessageType::Hint) {
+                const AP_HintMessage &h = static_cast<const AP_HintMessage &>(m);
+                if (!g_hints.asking[0] || h.item != g_hints.asking) return;
+                std::string me = getPlayer(0, AP_GetPlayerID()).alias;
+                line = h.item + (h.checked ? " was found at " : " is at ") + h.location +
+                       (h.sendPlayer == me ? " in your world." : " in " + h.sendPlayer + "'s world.");
+            }
+            std::string answer = g_hints.asking[0] ? line : std::string(g_hints.answer) + " " + line;
+            snprintf(g_hints.answer, sizeof g_hints.answer, "%s", answer.c_str());
+            g_hints.asking[0] = 0;
+            g_hints_serial++;
+            fprintf(stderr, "[RANDO] hint answer: %s\n", line.c_str());
+            return;
+        }
         if (m.type != AP_MessageType::ItemSend) return;
         const AP_ItemSendMessage &s = static_cast<const AP_ItemSendMessage &>(m);
         if (s.cheat || s.sendSlot != AP_GetPlayerID() || s.recvSlot == s.sendSlot) return;
@@ -208,6 +391,22 @@ extern "C" int rando_ap_init(const char *data_dir)
     AP_RegisterSlotDataIntCallback("challenges_needed", [](int v) { std::lock_guard<std::mutex> lock(g_mu); g_pending.challenges_needed = v; });
     AP_RegisterSlotDataIntCallback("jets_needed", [](int v) { std::lock_guard<std::mutex> lock(g_mu); g_pending.jets_needed = v; });
     AP_RegisterSlotDataIntCallback("death_link", [](int v) { std::lock_guard<std::mutex> lock(g_mu); g_pending.death_link = v; });
+    AP_RegisterSlotDataIntCallback("hint_points_value", [](int v) {
+        std::lock_guard<std::mutex> lock(g_mu);
+        g_hp_value = v > 0 ? v : 25;
+    });
+    AP_RegisterSlotDataRawCallback("hint_targets", [](std::string v) {   /* [[item, player, location], ...] */
+        Json::Value list;
+        Json::Reader reader;
+        std::lock_guard<std::mutex> lock(g_mu);
+        g_hint_targets.clear();
+        if (!reader.parse(v, list) || !list.isArray()) return;
+        for (const Json::Value &t : list)
+            if (t.isArray() && t.size() == 3)
+                g_hint_targets[t[0].asInt64()] = HintTarget{t[1].asInt(), t[2].asInt64()};
+        fprintf(stderr, "[RANDO] hint targets: %zu of this slot's items\n", g_hint_targets.size());
+    });
+    AP_RegisterSlotDataRawCallback("hint_points_items", [](std::string) {});
     AP_RegisterSlotDataRawCallback("release", [](std::string v) {    /* JSON text: "1.0a" with its quotes */
         std::string r;
         for (char c : v) if (c != '"' && c != ' ' && c != '\n' && c != '\r') r += c;
@@ -242,6 +441,7 @@ extern "C" void rando_ap_stop(void)
     g_missing.clear(); g_checked.clear();
     g_info.ready = 0;
     g_death_in = false;
+    hints_reset();
     fprintf(stderr, "[RANDO] Archipelago connection stopped\n");
 }
 
@@ -260,6 +460,14 @@ extern "C" void rando_ap_send(const int64_t *locations, int count)
     if (count <= 0) return;
     std::set<int64_t> s(locations, locations + count);
     AP_SendItem(s);
+}
+
+extern "C" int rando_ap_location_flags(int64_t location)
+{
+    std::lock_guard<std::mutex> lock(g_mu);
+    auto it = g_loc_flags.find(location);
+    if (it == g_loc_flags.end() || g_checked.count(location)) return -1;   /* found already: nothing to show */
+    return it->second;
 }
 
 extern "C" int rando_ap_next(int *index, int64_t *item, int *notify, int *flags, int *from, char *finder, size_t finder_size,
@@ -322,3 +530,91 @@ extern "C" int rando_ap_death_take(char *source, size_t size)
 
 extern "C" const char *rando_ap_slot(void) { return g_slot.c_str(); }
 extern "C" const char *rando_ap_server(void) { return g_server.c_str(); }
+
+extern "C" unsigned rando_ap_hints(RandoHints *out)
+{
+    std::lock_guard<std::mutex> lock(g_mu);
+    if (g_hints.asking[0] && std::chrono::steady_clock::now() - g_asked > ANSWER_WINDOW) {
+        snprintf(g_hints.answer, sizeof g_hints.answer, "No answer from the server about %s. Try again in a moment.",
+                 g_hints.asking);
+        g_hints.asking[0] = 0;
+        g_hints_serial++;
+    }
+    *out = g_hints;
+    /* the server's get_hint_cost: hint_cost percent of the slot's locations, at least 1 (0 percent: free); points:
+       the server's plus this slot's Hint Points balance */
+    hint_points_now(&out->server_points, &out->cost, &out->bonus_points, &out->points);
+    out->bonus_items = g_hp_items;
+    out->bonus_value = g_hp_value;
+    out->spent = g_hp_spent;
+    if (!g_info.ready) out->on = 0;
+    return g_hints_serial;
+}
+
+extern "C" int rando_ap_hint(const char *item_name)
+{
+    int server, cost, bonus, total, own = 0, status = 30;
+    HintTarget where{0, 0};
+    std::string spend_key;
+    if (!item_name || !*item_name || AP_GetConnectionStatus() != AP_ConnectionStatus::Authenticated) return 0;
+    {
+        std::lock_guard<std::mutex> lock(g_mu);
+        if (!g_info.ready) return 0;
+        snprintf(g_hints.asking, sizeof g_hints.asking, "%s", item_name);
+        g_hints.answer[0] = 0;
+        g_asked = std::chrono::steady_clock::now();
+        g_hints_serial++;
+        /* The server's points pay when they can (its !hint takes them). Otherwise the whole balance may: the hint is
+           made with CreateHints (no cost on the server) and its cost counted as spent here. */
+        hint_points_now(&server, &cost, &bonus, &total);
+        if (cost > 0 && server >= 0 && server < cost && total >= cost && !g_hp_key.empty()) {
+            for (size_t i = 0; i < sizeof k_rando_items / sizeof k_rando_items[0]; i++)
+                if (!strcmp(k_rando_items[i].name, item_name)) {
+                    auto t = g_hint_targets.find(k_rando_items[i].item);
+                    if (t != g_hint_targets.end()) {
+                        where = t->second;
+                        own = 1;
+                        status = 30;   /* priority, as the server's !hint gives any item that isn't a trap */
+                    }
+                    break;
+                }
+            if (own) {
+                g_hp_spent += cost;          /* at once, so a second click can't spend it again; the SetReply confirms */
+                spend_key = g_hp_key;
+            }
+        }
+    }
+    if (own) {
+        fprintf(stderr, "[RANDO] hint paid from the Hint Points balance (%d of %d; server %d, bonus %d): %s at %lld "
+                "in player %d's world\n", cost, total, server, bonus, item_name, (long long)where.location, where.player);
+        AP_CreateHints(where.player, std::vector<int64_t>{where.location}, status);
+        AP_DataStorageAddInt(spend_key, cost);
+        return 1;
+    }
+    fprintf(stderr, "[RANDO] asking the server for a hint: %s\n", item_name);
+    AP_Say(std::string("!hint ") + item_name);
+    return 1;
+}
+
+/* the game thread's cheap check: a number that changes whenever the hints do */
+extern "C" unsigned rando_ap_hints_serial(void)
+{
+    std::lock_guard<std::mutex> lock(g_mu);
+    return g_hints_serial;
+}
+
+/* bits[i] (i: index in k_rando_locations) for the places in this world that hold a hinted item not found yet */
+extern "C" int rando_ap_hinted_places(uint8_t *bits, int count)
+{
+    int n = 0;
+    std::lock_guard<std::mutex> lock(g_mu);
+    memset(bits, 0, (size_t)(count + 7) / 8);
+    if (!g_info.ready) return 0;
+    for (int k = 0; k < g_hints.count; k++) {
+        const RandoHint &h = g_hints.hint[k];
+        if (!h.in_my_world || h.found || h.loc_index < 0 || h.loc_index >= count) continue;
+        bits[h.loc_index >> 3] |= (uint8_t)(1u << (h.loc_index & 7));
+        n++;
+    }
+    return n;
+}

@@ -12,6 +12,10 @@
  *   Media\Mission\mssn0900.bin        the free-skate Garage, with Corn standing at his New Game spot (garage.build_garage)
  *   Media\Mission\mssn09NN.bin        with Mystery Tape items, the free-skate area missions number their tape 13 + N
  *                                     (garage.build_tape_mission; the same size, changed in the read buffer)
+ *   Media\Misc\Misc.dat               the Graffiti Soul as an Archipelago item and the logo on the Mystery Tape
+ *                                     (rando_soul.c); made before
+ *                                     the game reads it at start-up (at the first file it opens), whether or not
+ *                                     Archipelago is connected
  *
  * Talk files (talk.py): 29 header dwords (page counts, display times), the Japanese text, then the English text; each
  * text ends with "$r$e$r", pages are split by "$r" and a page's two lines by "$n". A question (TE124's layout) has
@@ -302,14 +306,14 @@ static const char *build_garage(Build *b)
 }
 
 /* ---- the files as the game reads them ------------------------------------------------------- */
-enum { VF_TE001, VF_TE005, VF_TE006, VF_GARAGE, VF_COUNT, VF_TAPES = VF_COUNT + 1 };
+enum { VF_TE001, VF_TE005, VF_TE006, VF_GARAGE, VF_MISC, VF_COUNT, VF_TAPES = VF_COUNT + 1 };
 static const char *const k_vf_tail[VF_COUNT] = {
     "\\media\\event\\talkevent\\te001.bin", "\\media\\event\\talkevent\\te005.bin",
-    "\\media\\event\\talkevent\\te006.bin", "\\media\\mission\\mssn0900.bin",
+    "\\media\\event\\talkevent\\te006.bin", "\\media\\mission\\mssn0900.bin", "\\media\\misc\\misc.dat",
 };
 static const char *const k_vf_disc[VF_COUNT] = {
     "Media\\Event\\TalkEvent\\TE001.bin", "Media\\Event\\TalkEvent\\TE005.bin",
-    "Media\\Event\\TalkEvent\\TE006.bin", "Media\\Mission\\mssn0900.bin",
+    "Media\\Event\\TalkEvent\\TE006.bin", "Media\\Mission\\mssn0900.bin", "Media\\Misc\\Misc.dat",
 };
 static struct { uint8_t *data; uint32_t len; } g_vf[VF_COUNT];   /* this file's version; len 0 = the game's own */
 static uint32_t g_cache_need[VF_COUNT];                               /* the cache copy must be at least this big */
@@ -553,10 +557,12 @@ static int is_area_mission(const char *s, size_t n)
         && t[7] <= '9' && !(t[6] == '0' && t[7] == '0') && ends_with_ci(s, n, ".bin");
 }
 
+static void misc_prepare(void);
 void rando_file_open(uint32_t token, const char *path, uint32_t len)
 {
     int i, id;
     if (!path || !token) return;
+    misc_prepare();                                             /* once, before the game reaches Misc.dat */
     if (rando_graffiti_open(token, path, len)) {                /* a graffiti design (rando_graffiti.c) */
         lock();
         for (i = 0; i < OPEN_MAX; i++)
@@ -569,7 +575,7 @@ void rando_file_open(uint32_t token, const char *path, uint32_t len)
     if (id == VF_COUNT && is_area_mission(path, len)) id = VF_TAPES;
     if (id == VF_COUNT || !on_cache_drive(path, len)) return;
     if (id == VF_TAPES && !__atomic_load_n(&g_tapes_on, __ATOMIC_ACQUIRE)) return;
-    if (id != VF_TE001 && !__atomic_load_n(&g_garage_on, __ATOMIC_ACQUIRE)) return;
+    if (id != VF_TE001 && id != VF_MISC && !__atomic_load_n(&g_garage_on, __ATOMIC_ACQUIRE)) return;
     lock();
     for (i = 0; i < OPEN_MAX; i++)
         if (g_open[i].token == token) g_open[i].token = 0;      /* a token reused without a close we saw */
@@ -806,6 +812,37 @@ int rando_talk_init(void)
         fprintf(stderr, "[RANDO] %d free-skate missions place a Mystery Tape\n", tapes);
     }
     return garage_ok;
+}
+
+/* The Graffiti Soul as an Archipelago item: Misc.dat with its body swapped (rando_soul.c), made at the first file the
+ * game opens (start-up, before it reads Misc.dat), and its cache copy made big enough for it (the game reads the whole
+ * file into a buffer of the copy's size). Another thread opening a file meanwhile waits for it. */
+static void misc_prepare(void)
+{
+    static int state;                                           /* 0 not yet, 1 being made, 2 done */
+    Blob disc = { 0, 0 };
+    uint8_t *v = NULL;
+    uint32_t n = 0;
+    int expect = 0;
+    if (__atomic_load_n(&state, __ATOMIC_ACQUIRE) == 2) return;
+    if (!__atomic_compare_exchange_n(&state, &expect, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        while (__atomic_load_n(&state, __ATOMIC_ACQUIRE) != 2) { }
+        return;
+    }
+    if (getenv("JSRF_MISC_AS_IS")) {                            /* test only: the cache copy as it is */
+        fprintf(stderr, "[RANDO] Misc.dat: the cache copy as it is (JSRF_MISC_AS_IS)\n");
+        __atomic_store_n(&state, 2, __ATOMIC_RELEASE);
+        return;
+    }
+    if (read_disc(k_vf_disc[VF_MISC], &disc) && rando_soul_misc(disc.data, disc.size, &v, &n)) {
+        g_cache_need[VF_MISC] = n;
+        vf_set(VF_MISC, v, n);
+        cache_copy(VF_MISC);
+        fprintf(stderr, "[RANDO] the Graffiti Soul and the Mystery Tape as Archipelago items: Misc.dat %u bytes (the game's %u)\n", n, disc.size);
+    } else fprintf(stderr, "[RANDO] the Graffiti Soul stays the game's own (Misc.dat could not be read or changed)\n");
+    free(v);
+    free(disc.data);
+    __atomic_store_n(&state, 2, __ATOMIC_RELEASE);
 }
 
 /* Game thread, when a level changes: a cache copy the game wrote again (after a "~" marker) may be too small now. */

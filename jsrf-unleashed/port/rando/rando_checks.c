@@ -135,6 +135,100 @@ static void tables_init(void)
     g_tables_ready = 1;
 }
 
+/* ---- hinted tag spots, drawn green (rando_spot_hinted; recomp_manual.c asks while the game draws) ---- */
+static uint8_t g_spot_hint[TAG_AREAS][TAG_SLOTS];
+static int g_spots_hinted;
+static unsigned g_spot_hint_serial = ~0u;
+static uint32_t g_soul_hint[8];          /* soul bits (k_rando_soul_checks: Graffiti Souls, Street Challenge souls) */
+static uint32_t g_char_hint;             /* characters whose "Joins" place is hinted (k_rando_char_unlocks) */
+static int g_map_hinted;                 /* tags + souls + characters */
+
+static void spot_hints_refresh(void)
+{
+    static uint8_t bits[(RANDO_LOCATIONS + 7) / 8];
+    unsigned s = rando_ap_hints_serial();
+    size_t i;
+    if (s == g_spot_hint_serial) return;
+    g_spot_hint_serial = s;
+    memset(g_spot_hint, 0, sizeof g_spot_hint);
+    memset(g_soul_hint, 0, sizeof g_soul_hint);
+    g_spots_hinted = g_map_hinted = 0;
+    g_char_hint = 0;
+    if (!rando_ap_hinted_places(bits, (int)RANDO_LOCATIONS)) return;
+    tables_init();
+    for (i = 0; i < RANDO_SOUL_CHECKS; i++) {
+        int x = loc_index(k_rando_soul_checks[i].location);
+        if (x < 0 || !(bits[x >> 3] >> (x & 7) & 1u)) continue;
+        g_soul_hint[k_rando_soul_checks[i].bit >> 5] |= 1u << (k_rando_soul_checks[i].bit & 31);
+        g_map_hinted++;
+    }
+    for (i = 0; i < RANDO_CHAR_UNLOCKS; i++) {
+        int x = loc_index(k_rando_char_unlocks[i].location);
+        if (x < 0 || !(bits[x >> 3] >> (x & 7) & 1u) || k_rando_char_unlocks[i].chr >= 32) continue;
+        g_char_hint |= 1u << k_rando_char_unlocks[i].chr;
+        g_map_hinted++;
+    }
+    for (i = 0; i < RANDO_TAGS; i++) {
+        int x = loc_index(k_rando_tags[i].location);
+        if (x < 0 || !(bits[x >> 3] >> (x & 7) & 1u)) continue;
+        if (k_rando_tags[i].record_area < TAG_AREAS && k_rando_tags[i].slot < TAG_SLOTS) {
+            g_spot_hint[k_rando_tags[i].record_area][k_rando_tags[i].slot] = 1;
+            g_spots_hinted++;
+        }
+    }
+    g_map_hinted += g_spots_hinted;
+    fprintf(stderr, "[RANDO] hinted tag spots (drawn green): %d\n", g_spots_hinted);
+    if (g_map_hinted > g_spots_hinted)
+        fprintf(stderr, "[RANDO] hinted souls and characters (green on the pause map): %d (characters %06X)\n",
+                g_map_hinted - g_spots_hinted, g_char_hint);
+}
+
+int rando_map_hinted(void)
+{
+    spot_hints_refresh();
+    return g_map_hinted;
+}
+
+int rando_soul_hinted(uint32_t bit)
+{
+    return bit < 256 && (g_soul_hint[bit >> 5] >> (bit & 31) & 1u);
+}
+
+uint32_t rando_soul_glow(uint32_t bit)
+{
+    size_t i;
+    int flags;
+    for (i = 0; i < RANDO_SOUL_CHECKS; i++)
+        if (k_rando_soul_checks[i].bit == bit) break;
+    if (i == RANDO_SOUL_CHECKS) return 0;
+    flags = rando_ap_location_flags(k_rando_soul_checks[i].location);
+    if (flags < 0) return 0;
+    if (flags & RANDO_ITEM_FLAG_PROGRESSION) return 0xAF99EFu;   /* Archipelago's plum */
+    if (flags & RANDO_ITEM_FLAG_USEFUL) return 0x6D8BE8u;        /* and slate blue */
+    return 0;
+}
+
+int rando_char_hinted(uint32_t chr)
+{
+    return chr < 32 && (g_char_hint >> chr & 1u);
+}
+
+int rando_spots_hinted(void)
+{
+    spot_hints_refresh();
+    return g_spots_hinted;
+}
+
+int rando_spot_hinted(uint32_t stage, uint32_t slot)
+{
+    size_t k;
+    if (!g_spots_hinted || slot >= TAG_SLOTS) return 0;
+    for (k = 0; k < RANDO_TAG_STAGES; k++)
+        if (k_rando_tag_stages[k].stage == stage)
+            return k_rando_tag_stages[k].record_area < TAG_AREAS && g_spot_hint[k_rando_tag_stages[k].record_area][slot];
+    return 0;
+}
+
 /* location id -> its index in k_rando_locations (sorted by id), -1 if unknown */
 static int loc_index(int64_t id)
 {
@@ -321,6 +415,7 @@ void rando_checks_item(int index, int64_t item, int flags, int from, const char 
         case RANDO_ITEM_TOWER: g_tower_item = 1; break;
         case RANDO_ITEM_TAPE: g_tape_items |= (uint16_t)(1u << k->arg); break;
         case RANDO_ITEM_TRAP: g_trap_items++; break;
+        case RANDO_ITEM_HINT_POINTS: break;   /* the tracker's Hint Points balance (rando_ap.cpp) */
         default: break;
         }
     }
@@ -991,6 +1086,9 @@ static void track_publish(uint32_t now, int connected)
         t.unlocked = open;
         t.reachable = reach;
         t.tapes = g_tape_items;
+        t.chars = g_char_items;
+        t.start_area = g_info.start_area;
+        t.start_chars = g_info.start_chars;
         for (i = 0; i < (int)RANDO_LOCATIONS; i++) {
             if (g_state[i] == RANDO_LOC_NONE) t.state[i] = RANDO_TR_NONE;
             else if (g_state[i] == RANDO_LOC_CHECKED || g_sent[i]) t.state[i] = RANDO_TR_DONE;

@@ -121,9 +121,12 @@ int gv_layout(GvView *v, int W, int H, GvItem *out, int max)
     content_h = pad + rows * cell_h + (rows - 1) * gap + pad;
     if (v->scroll > content_h - grid_h) v->scroll = content_h - grid_h;
     if (v->scroll < 0) v->scroll = 0;
+    /* the grid's own hit (for the mouse wheel) goes first: gv_hit lets the last item win, so the designs' hits below
+       answer clicks and this one only answers between them */
+    hit(&c, 0, grid_y, W, grid_h, GV_ID_GRID);
     for (i = 0; i < 28; i++) {
         int cx = pad + (i % cols) * (cell_w + gap), cy = grid_y + pad + (i / cols) * (cell_h + gap) - v->scroll;
-        int sel = i == design, mine = (v->custom[size] >> i & 1u) != 0;
+        int sel = i == design, mine = (v->custom[size] >> i & 1u) != 0, top, bottom;
         if (cy + cell_h <= grid_y || cy >= grid_y + grid_h) continue;
         if (sel) {
             GvItem *r = add(&c, GV_ROUND, cx - S(&c, 4), cy - S(&c, 4), cell_w + S(&c, 8), cell_h + S(&c, 6), C_ACCENT);
@@ -134,9 +137,11 @@ int gv_layout(GvView *v, int W, int H, GvItem *out, int max)
         text(&c, cx + S(&c, 2), cy + pic_h, cell_w / 2, label_h, sel ? GV_BOLD : GV_SMALL, GV_LEFT, sel ? C_ON_ACC : C_DIM, line);
         if (mine) text(&c, cx + cell_w / 2, cy + pic_h, cell_w / 2 - S(&c, 2), label_h, GV_BOLD, GV_RIGHT,
                        sel ? C_ON_ACC : C_GREEN, "Yours");
-        hit(&c, cx, cy, cell_w, cell_h, GV_ID_DESIGN0 + i);
+        /* only the part of the cell in the grid: a cell scrolled half under the header or the panel is hidden there */
+        top = cy > grid_y ? cy : grid_y;
+        bottom = cy + cell_h < grid_y + grid_h ? cy + cell_h : grid_y + grid_h;
+        hit(&c, cx, top, cell_w, bottom - top, GV_ID_DESIGN0 + i);
     }
-    hit(&c, 0, grid_y, W, grid_h, GV_ID_GRID);
     /* the header and the panel, over the grid (it scrolls under them) */
     add(&c, GV_FILL, 0, 0, W, head_h - 1, C_BAR);
     text(&c, pad, S(&c, 10), W - 2 * pad, S(&c, 24), GV_TITLE, GV_LEFT, C_TEXT, "Custom Graffiti");

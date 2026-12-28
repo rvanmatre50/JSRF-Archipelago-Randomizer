@@ -16,6 +16,19 @@
  * pickup object's +0xA4) and the Test Run rewards (0x11ABAC..0x11ABEA). */
 int  rando_soul_had(uint32_t soul);                 /* before: was it already picked up? */
 void rando_soul_picked(uint32_t soul, int had);     /* after the game set it */
+/* a tag spot (stage code, slot) that holds a hinted item not found yet: the game draws its arrow and its pause map
+   dot green (recomp_manual.c, while drawing; game thread) */
+int  rando_spot_hinted(uint32_t stage, uint32_t slot);
+int  rando_spots_hinted(void);                       /* how many such spots there are (0: draw as the game does) */
+/* The pause map's other dots: a soul (Graffiti Soul or Street Challenge soul, by its soul bit) or a character waiting
+   to join (by character number) whose place holds a hinted item. rando_map_hinted() counts tags, souls and characters
+   (0: draw as the game does); call it first, it refreshes the lists. */
+int  rando_map_hinted(void);
+int  rando_soul_hinted(uint32_t bit);
+/* rando_checks.c: the colour of soul `bit`'s glow (0xRRGGBB) for what its location holds, 0 for the game's own white:
+   progression plum, useful blue (Archipelago's colours); filler and traps (not given away) and unknown ones white */
+uint32_t rando_soul_glow(uint32_t bit);
+int  rando_char_hinted(uint32_t chr);
 
 /* Called on the game thread every frame (recomp_manual.c, the mission update
  * sub_00051FC0, with its flow object): starts and runs the Archipelago
@@ -125,6 +138,9 @@ static inline const char *rando_item_color(int flags)
     return (flags & RANDO_ITEM_FLAG_PROGRESSION) ? RANDO_COLOR_PROGRESSION : (flags & RANDO_ITEM_FLAG_USEFUL) ? RANDO_COLOR_USEFUL
          : (flags & RANDO_ITEM_FLAG_TRAP) ? RANDO_COLOR_TRAP : RANDO_COLOR_ITEM;
 }
+/* rando_soul.c: the game's Misc.dat with the Graffiti Soul's body (model 4) swapped for the Archipelago logo: 1 with
+ * *out (malloc'd) and *out_size; 0 when the file is not as expected. */
+int rando_soul_misc(const uint8_t *misc, uint32_t size, uint8_t **out, uint32_t *out_size);
 /* rando_talk.c: a file of the game's disc ("Media\\Font\\jetfont.dat"), read whole: 1 with *data (malloc'd) and *size. */
 int rando_read_game_file(const char *rel, uint8_t **data, uint32_t *size);
 /* rando_font.c: one line of text in the game's own lettering (Media\Font\jetfont.dat), as an alpha mask (one byte a
@@ -140,6 +156,7 @@ enum { RANDO_AP_OFF, RANDO_AP_CONNECTING, RANDO_AP_IN, RANDO_AP_REFUSED };
 extern "C" {
 #endif
 int  rando_ap_init(const char *data_dir);   /* 1 when archipelago.txt was found and APCpp started */
+int  rando_ap_location_flags(int64_t location);   /* a location's item flags as scouted (the souls, at connect); -1 unknown or found */
 void rando_ap_stop(void);
 int  rando_ap_status(void);                 /* RANDO_AP_... */
 void rando_ap_send(const int64_t *locations, int count);

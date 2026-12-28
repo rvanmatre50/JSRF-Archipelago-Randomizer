@@ -151,7 +151,7 @@ static int stage_on_disc(uint32_t code)
 }
 
 /* A Garage screen of the free-skate chapter that asks the loader for a stage the disc does not have gets the Garage's
-   own stage (0) instead. Tester Elf's swap to Love Shockers by talking to them in the Garage (mission 9:995) asked for
+   own stage (0) instead. A tester's swap to Love Shockers by talking to them in the Garage (mission 9:995) asked for
    Stg07, which the game retried 4,471 times and then stopped on its "disc error" (2026-12-23 log). The loader builds
    the file name from +0x1D4 again on every try (0x362B7), so the next try loads the Garage. */
 static void guard_stage(uint32_t hi, uint32_t lo)
@@ -436,7 +436,7 @@ void rando_flow_frame(uint32_t flow)
 
     /* ---- the credits after Gouji (8:899): the story chapter back to 8 while they run. At their end the game adds 1
        to the chapter (sub_00053B40, state 101) and, when that makes 9, takes its own post-game road into the free-skate
-       chapter; any other number starts mission <chapter>:96, and 10:96 does not exist ("disc error", tester Elf's
+       chapter; any other number starts mission <chapter>:96, and 10:96 does not exist ("disc error", a tester's
        crash after the credits, 2026-12-23 log). The free-skate chapter sets 9 again by itself. ---- */
     if (id == CREDITS_MISSION && MEM32(CHAPTER_NUMBER) == 9) {
         MEM32(CHAPTER_NUMBER) = 8;

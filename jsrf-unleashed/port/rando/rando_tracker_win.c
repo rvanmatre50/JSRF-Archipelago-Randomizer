@@ -29,6 +29,7 @@ static unsigned g_serial, g_open_serial;   /* the snapshot taken when the window
 static DWORD g_fresh_at;
 static int g_had_fresh;
 static RtView g_view;
+static RandoHints g_hints;          /* the server's hints, read here every tick (live while the game is paused) */
 static RtItem g_items[MAX_ITEMS];
 static int g_nitems;
 static HFONT g_font[RT_FONTS];
@@ -36,7 +37,8 @@ static RECT g_place;                /* the window's last normal place (screen) *
 static int g_have_place;
 static char g_title_slot[64];
 
-/* ---- tracker.txt: "x y w h on_top only_get hide_done area" ---- */
+/* ---- tracker.txt: "x y w h on_top only_get hide_done area [fold_kinds fold_areas fold_hints]" (area -2: the Hints
+ * page; the folded sections in hex, missing in an older file) ---- */
 static void prefs_path(char *out, size_t n)
 {
     char dir[512];
@@ -47,6 +49,7 @@ static void prefs_load(void)
 {
     char path[600];
     int x, y, w, h, top, get, hide, area;
+    unsigned fk, fa, fh;
     FILE *f;
     prefs_path(path, sizeof path);
     g_view.area = -1;
@@ -56,6 +59,8 @@ static void prefs_load(void)
         if (MonitorFromRect(&r, MONITOR_DEFAULTTONULL)) { g_place = r; g_have_place = 1; }   /* still on a screen */
         g_view.on_top = top != 0; g_view.only_get = get != 0; g_view.hide_done = hide != 0;
         g_view.area = area >= -1 && area < RANDO_AREA_COUNT ? area : -1;
+        g_view.page = area == -2;
+        if (fscanf(f, "%x %x %x", &fk, &fa, &fh) == 3) { g_view.fold_kinds = fk; g_view.fold_areas = fa; g_view.fold_hints = fh; }
     }
     fclose(f);
 }
@@ -66,8 +71,9 @@ static void prefs_save(void)
     if (!g_have_place) return;
     prefs_path(path, sizeof path);
     if (!(f = fopen(path, "wb"))) return;
-    fprintf(f, "%ld %ld %ld %ld %d %d %d %d\n", (long)g_place.left, (long)g_place.top, (long)(g_place.right - g_place.left),
-            (long)(g_place.bottom - g_place.top), g_view.on_top, g_view.only_get, g_view.hide_done, g_view.area);
+    fprintf(f, "%ld %ld %ld %ld %d %d %d %d %x %x %x\n", (long)g_place.left, (long)g_place.top,
+            (long)(g_place.right - g_place.left), (long)(g_place.bottom - g_place.top), g_view.on_top, g_view.only_get,
+            g_view.hide_done, g_view.page ? -2 : g_view.area, g_view.fold_kinds, g_view.fold_areas, g_view.fold_hints);
     fclose(f);
 }
 static void remember_place(HWND h)
@@ -154,6 +160,7 @@ static void paint(HWND h)
     old_font = SelectObject(mem, g_font[RT_BODY]);
     SetBkMode(mem, TRANSPARENT);
     g_view.measure = measure;
+    g_view.hints = &g_hints;
     g_view.measure_ctx = mem;
     g_nitems = rt_layout(&g_t, &g_view, w, hh, g_items, MAX_ITEMS);
     for (i = 0; i < g_nitems; i++) {
@@ -236,6 +243,15 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         }
         if (g_serial != g_open_serial) g_had_fresh = 1;
         if (g_view.waiting != was_waiting) { was_waiting = g_view.waiting; InvalidateRect(h, NULL, FALSE); }
+        {   /* the hints: straight from the connection, so they change while the game is paused too */
+            static unsigned hs = ~0u;
+            static int hp = -2, hc = -2, hon = -1;
+            unsigned s = rando_ap_hints(&g_hints);
+            if (s != hs || g_hints.points != hp || g_hints.cost != hc || g_hints.on != hon) {
+                hs = s; hp = g_hints.points; hc = g_hints.cost; hon = g_hints.on;
+                InvalidateRect(h, NULL, FALSE);
+            }
+        }
         return 0;
     }
     case WM_ERASEBKGND:
@@ -266,6 +282,14 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     }
     case WM_LBUTTONDOWN: {
         int id = rt_hit(g_items, g_nitems, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+        const char *item = rt_hint_item(id);
+        if (item) {                       /* a Hint button: Archipelago's !hint, sent from here */
+            if (strcmp(g_hints.asking, item) && rando_ap_hint(item)) {
+                rando_ap_hints(&g_hints);
+                InvalidateRect(h, NULL, FALSE);
+            }
+            return 0;
+        }
         if (rt_click(&g_view, id)) {
             if (id == RT_ID_ON_TOP) set_on_top(h);
             remember_place(h);
@@ -291,7 +315,8 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             GetCursorPos(&pt);
             ScreenToClient(h, &pt);
             id = rt_hit(g_items, g_nitems, pt.x, pt.y);
-            SetCursor(LoadCursor(NULL, (id && id < RT_ID_LEFT_PANE) ? IDC_HAND : IDC_ARROW));
+            SetCursor(LoadCursor(NULL, (id && (id < RT_ID_LEFT_PANE || id >= RT_ID_HINT0
+                                               || (id >= RT_ID_SECT_KIND0 && id < RT_ID_SECT_END))) ? IDC_HAND : IDC_ARROW));
             return TRUE;
         }
         break;
