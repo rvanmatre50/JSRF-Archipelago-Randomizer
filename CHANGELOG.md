@@ -1,5 +1,55 @@
 # Changelog
 
+## v1.10a: hints, Hint Points, Archipelago souls and tapes (JSRF Unleashed 0.6.11-ap5), 2026-12-27
+
+### Hints in the tracker
+- The tracker has a Hints page. Its entry on the left shows your hint points and what a hint costs.
+- Ask for a hint on your Gouji's Tower Unlock, Area Unlocks, Mystery Tapes and characters (in that order, each in its
+  own section). The tracker asks with Archipelago's own `!hint`, so a hint costs what it costs in the Text Client.
+- It lists every hint about your items or your world, whoever asked for it (other games' players too), and stays up to
+  date while the game is paused. Each area lists its hinted places.
+- Every section can be folded, and the tracker remembers which are. On the left, the Hints entry and each area count
+  their hinted places: yellow for your own items ("1 for you"), blue for other players' ("2 for others"). Other players
+  show under the names they play under in the room.
+
+### Hint Points
+- A new filler item, Hint Points. It takes the place of some refills, so the number of filler items stays the same.
+  - Each one adds a share of a hint (Hint Points Value, default a quarter) to your hint points in the tracker, on top
+    of the points Archipelago's server gives for your checks.
+  - When the server's points alone can't pay for a hint on one of your own items, the tracker pays the rest from these.
+    It makes the hint with Archipelago's CreateHints, which needs no host rights and costs no server points. What it has
+    spent is kept on the server, so it carries over between sessions and computers.
+- New options in a Multiworld panel: Hint Points Items (percent of the filler left after traps, default 10) and Hint
+  Points Value (percent of a hint per item, default 25).
+- Slot data now lists where your Area Unlocks, Mystery Tapes, Gouji's Tower Unlock and characters are (for those
+  hints). The tracker shows nothing from it until you spend a hint.
+
+### Hints in the game
+- Tag spots whose place holds a hinted item show green spinning markers in the level.
+- On the pause map, hinted tag spots, Graffiti Souls and characters are drawn in green. Hinted tag dots are drawn on
+  top, so a row of dots can't hide them.
+
+### Archipelago items in the game
+- Every Graffiti Soul lying in a level is now the Archipelago logo: six balls in a ring in its colours, as see-through
+  as the game's soul and spinning the way it does.
+- Once you are connected, a soul's glow shows what it holds: plum for a progression item, blue for a useful one, the
+  game's white for anything else (traps aren't given away) or once it has been found. The client asks the server what
+  the souls hold when it connects, without making hints.
+- Mystery Tapes carry the actual Archipelago logo in place of their red question mark, on both faces.
+- Both are done by handing the game a changed `Media\Misc\Misc.dat` as it reads it at start-up. Your game files stay
+  as they are; the game's cache copy of the file is padded with zeros to the new size.
+- The Archipelago logo is (c) 2022 Krista Corkos and Christopher Wilson, CC BY-NC 4.0 (credited in the download's
+  licences folder).
+
+### Fixed
+- Custom Graffiti: clicking a design in the window did nothing, so the designs couldn't be picked.
+  The grid's scroll area was answering clicks before the designs under it. Double-clicking a design and dropping a
+  picture onto one were hit the same way: a dropped picture went to the design already picked. In v1.9a too.
+
+### Compatibility
+- Use this apworld with the 0.6.11-ap5 download. A seed from v1.9a still plays on it (the client warns that the
+  release differs, and the seed has no Hint Points items). Older downloads ignore Hint Points items.
+
 ## v1.9a: Auto Boost, Custom Graffiti and crash fixes (JSRF Unleashed 0.6.11-ap4), 2026-12-27
 
 - A seventh trap, Auto Boost: you boost off (the game's own boost, as if you had pressed B) and burn 10 spray cans, or

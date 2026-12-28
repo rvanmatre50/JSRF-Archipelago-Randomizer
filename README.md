@@ -4,8 +4,8 @@ An [Archipelago](https://archipelago.gg) randomizer for Jet Set Radio Future, pl
 [JSRF Unleashed](https://github.com/JuMatt/JetSetRadioFuture-Unleashed) with the Archipelago client built into the game:
 connect from the game's own menu and play, with nothing running beside it.
 
-**Current release:** v1.9a: the apworld v1.9a with JSRF Unleashed 0.6.11-ap4 (the Auto Boost trap, Custom Graffiti
-and crash fixes). Windows only.
+**Current release:** v1.10a: the apworld v1.10a with JSRF Unleashed 0.6.11-ap5 (hints in the tracker, Hint Points,
+and Graffiti Souls and Mystery Tapes that look like Archipelago items). Windows only.
 
 ## What it does
 
@@ -30,7 +30,7 @@ arrives, and what you find in the city is sent out to the multiworld.
 - Mystery Tape items (an area's Street Challenges open with its tape);
 - Graffiti Soul items;
 - Gouji's Tower Unlock;
-- Spray Can and Health refills as filler;
+- Spray Can and Health refills as filler, and Hint Points (see Hints below);
 - traps, if you turn them on (see below).
 
 **Goals:** defeat Gouji in Gouji's Tower, or earn a set number of Jet ranks on Roboy's Test Runs.
@@ -64,7 +64,7 @@ arrives, and what you find in the city is sent out to the multiworld.
 - **Windows 10 or 11, 64-bit,** with graphics drivers for OpenGL 3.3.
 - **Your own copy of Jet Set Radio Future (USA):** the game's files, or a disc image of it. Nothing from the game is in
   this repository or its downloads.
-- **The download:** `JSRF-Unleashed-Archipelago-0.6.11-ap4-windows-x86_64.zip` from this repository's **Releases**
+- **The download:** `JSRF-Unleashed-Archipelago-0.6.11-ap5-windows-x86_64.zip` from this repository's **Releases**
   page. It is a complete JSRF Unleashed with the client inside, so you don't install JSRF Unleashed first.
 - **To make your options file and generate:** [Archipelago](https://github.com/ArchipelagoMW/Archipelago/releases/latest)
   0.6.8 or newer with `jsrf.apworld` (also on the **Releases** page).
@@ -124,6 +124,17 @@ Item names have the Archipelago Text Client's colours:
 - **filler:** cyan;
 - **trap:** salmon.
 
+### Archipelago items in the game
+
+- **Graffiti Souls** lying in the levels are drawn as the Archipelago logo: six balls in a ring, as see-through as the
+  game's soul and spinning the way it does. Once you're connected, a soul's glow shows what it holds:
+  - **plum:** a progression item;
+  - **blue:** a useful one;
+  - **white:** anything else (traps aren't given away), or once it has been found.
+- **Mystery Tapes** carry the Archipelago logo in place of their red question mark.
+- Both come from the game's own `Media\Misc\Misc.dat`, changed as the game reads it at start-up. Your game files stay
+  as they are; the game's cache copy of that file is padded with zeros to the new size.
+
 ### Tracker
 
 **Archipelago › Tracker…** or **F4** opens a window beside the game that shows what you can get now. F4 again closes
@@ -139,6 +150,25 @@ it.
 **Always on top** keeps it over the game, also in full screen. It updates by itself and remembers its place. While
 the game is paused or loading it says **Waiting for the game** and keeps showing what it last had.
 
+### Hints
+
+The tracker's **Hints** entry, at the top of its left list, shows your hint points and what a hint costs. Its page has:
+- **Gouji's Tower, Area Unlocks, Mystery Tapes and Characters:** each of your items with where it was hinted, or a
+  **Hint** button. A hint is asked with Archipelago's own `!hint`, so it costs what it costs in the Text Client.
+- **Hinted items in your world** and **Other hints for your items:** every hint about your world or your items,
+  whoever asked for it, other games' players included. It stays up to date while the game is paused.
+- Every section folds (click its header), and the tracker remembers which are folded.
+- On the left, the Hints entry and each area count their hinted places: yellow **N for you** for your own items, blue
+  **N for others** for other players'.
+
+**Hint Points** items are filler that take the place of some refills (**Hint Points Items**, 10% of the filler by
+default). Each is worth a share of a hint (**Hint Points Value**, a quarter by default). When the server's points alone
+can't pay for a hint, the tracker pays the rest from them. It needs no host rights, and what it has spent is kept on the
+server, so it carries over between sessions and computers.
+
+**In the game,** a tag spot whose place holds a hinted item gets green spinning markers, and the pause map shows hinted
+tag spots, souls and characters in green.
+
 ### Custom Graffiti
 
 **Archipelago › Custom Graffiti…** puts your own pictures on the game's graffiti designs: all five sizes (SS and S
@@ -152,7 +182,8 @@ the game is paused or loading it says **Waiting for the game** and keeps showing
 
 ### Not in the game (yet)
 
-- **Hints, chat and `!` commands:** run the Archipelago Text Client beside the game, connected to the same slot.
+- **Chat and Archipelago's other `!` commands:** run the Archipelago Text Client beside the game, connected to the
+  same slot. Hints can be asked for in the tracker.
 - **The pause screen's soul total** counts the souls you picked up as well as your Graffiti Soul items, so it can be
   higher than the items you have. The tracker and Corn show the real count.
 
@@ -176,3 +207,8 @@ the Archipelago client added. No game files are included: the game is read from 
 
 The code in this repository is released under the MIT License (see [LICENSE](LICENSE)). The download's `licences`
 folder holds the licences of everything inside it.
+
+The Archipelago logo, which the Graffiti Soul's model is drawn after and the Mystery Tape carries, is (c) 2022 Krista
+Corkos and Christopher Wilson, licensed under [CC BY-NC 4.0](http://creativecommons.org/licenses/by-nc/4.0/).
+`jsrf-unleashed/port/rando/rando_aplogo.h` is the logo as a texture, made by `jsrf-unleashed/aplogo.py` from
+Archipelago's `data/icon.png`.

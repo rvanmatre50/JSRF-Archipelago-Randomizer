@@ -330,6 +330,45 @@ Jet Set Radio Future:
     equal: 50
     random_weights: 0
 
+  ##############
+  # Multiworld #
+  ##############
+  hint_points_percent:
+    # What percent of the filler slots left after traps hold a Hint Points item
+    # instead of a refill (0-100). The number of filler items stays the same.
+    # Each Hint Points item you receive adds to your hint points in the JSRF
+    # tracker (see Hint Points Value), on top of the points Archipelago gives
+    # for your checks.
+    # 
+    # **0**: no Hint Points items.
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 0
+    # Maximum value is 100
+    10: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-0-100: 0 # random value between 0 and 100
+
+  hint_points_value:
+    # How much one Hint Points item is worth, as a percent of the cost of a
+    # hint (10-100). **25** (the default): four items pay for one hint,
+    # whatever hint cost the host sets.
+    # 
+    # The tracker adds these points to the ones the server gives for your
+    # checks. When the server's points alone can't pay for a hint on one of
+    # your own items, the tracker pays the rest from them.
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 10
+    # Maximum value is 100
+    25: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-10-100: 0 # random value between 10 and 100
+
   ###########################
   # Item & Location Options #
   ###########################
