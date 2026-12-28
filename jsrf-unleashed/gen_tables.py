@@ -231,18 +231,21 @@ for name, iid in sorted(items.items(), key=lambda kv: kv[1]):
         kinds.append((iid, "RANDO_ITEM_TOWER", 0, name))
     elif D.area_of_tape_item(iid) is not None:
         kinds.append((iid, "RANDO_ITEM_TAPE", areas.index(D.area_of_tape_item(iid)), name))
+    elif name == getattr(D, "HINT_POINTS_ITEM", None):   # a share of a hint for the tracker's balance (rando_ap.cpp)
+        kinds.append((iid, "RANDO_ITEM_HINT_POINTS", 0, name))
     elif name in getattr(D, "TRAP_ITEMS", ()):     # arg: the trap's number (rando.h RANDO_TRAP_*, data.TRAP_NUMBERS)
         number = D.TRAP_NUMBERS[name] if hasattr(D, "TRAP_NUMBERS") else D.TRAP_ITEMS.index(name)
         kinds.append((iid, "RANDO_ITEM_TRAP", number, name))
     else:
         kinds.append((iid, "RANDO_ITEM_OTHER", 0, name))
 L.append("enum { RANDO_ITEM_OTHER, RANDO_ITEM_AREA, RANDO_ITEM_CHAR, RANDO_ITEM_SOUL, RANDO_ITEM_CANS, RANDO_ITEM_HEALTH,")
-L.append("       RANDO_ITEM_TOWER, RANDO_ITEM_TAPE, RANDO_ITEM_TRAP };")
+L.append("       RANDO_ITEM_TOWER, RANDO_ITEM_TAPE, RANDO_ITEM_TRAP, RANDO_ITEM_HINT_POINTS };")
 L.append("/* arg: area index, character id or trap; flags: the item's classification as the server sends it (Item.flags:")
 L.append(" * 1 progression, 2 useful, 4 trap) */")
-L.append("typedef struct { int64_t item; uint8_t kind, arg, flags; } RandoItem;")
+L.append("typedef struct { int64_t item; uint8_t kind, arg, flags; const char *name; } RandoItem;   /* name: as the world")
+L.append("                                                                                    names it (for !hint) */")
 L.append("static const RandoItem k_rando_items[] = {")
-L += ["    { %d, %s, %d, %d },   /* %s */" % (iid, k, arg, item_flags(n), esc(n)) for iid, k, arg, n in kinds]
+L += ['    { %d, %s, %d, %d, "%s" },' % (iid, k, arg, item_flags(n), esc(n)) for iid, k, arg, n in kinds]
 L += ["};", "#define RANDO_ITEMS (sizeof k_rando_items / sizeof k_rando_items[0])", "#endif", ""]
 open(out, "w").write("\n".join(L))
 from collections import Counter

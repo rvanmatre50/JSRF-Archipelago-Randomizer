@@ -66,7 +66,7 @@ the client in, and the Archipelago connection library,
    Without it the engine builds without the Archipelago connection.
 5. **Windows:** JSRF Unleashed's Windows build is cross-compiled on Linux.
    Follow the recipe at the top of its `launcher/windows/package.sh`, adding
-   `-DJSRF_APCPP_DIR=...` and `-DJSRF_VERSION=0.6.11-ap4`.
+   `-DJSRF_APCPP_DIR=...` and `-DJSRF_VERSION=0.6.11-ap5`.
    - IXWebSocket links `Crypt32` with a capital C. In llvm-mingw's
      `x86_64-w64-mingw32/lib`, add a link `libCrypt32.a -> libcrypt32.a`.
    - After `package.sh`, unpack its zip and run:
@@ -97,18 +97,21 @@ apworld's locations or items change:
 | File | What it does |
 |---|---|
 | `apply.sh` | puts the client into a JSRF Unleashed 0.6.11 tree |
-| `hooks.patch` | the hooks in JSRF Unleashed's own files: `port/recomp_manual.c` (soul pickup, mission update), `src/kernel/kernel_bridge.c` (file open, read, close), `src/nv2a_gl/nv2a_gl.c` (the Archipelago menu, F4, the notices), `src/input/xinput_device.c` (the controller state, for the traps), `src/kernel/kernel_memory.c` (memory the game frees becomes read-only instead of off-limits: the game reads a little past what it frees), `port/CMakeLists.txt`, and `NOTICE` |
+| `hooks.patch` | the hooks in JSRF Unleashed's own files: `port/recomp_manual.c` (soul pickup, mission update, the green hint markers and pause-map dots, the soul's glow), `src/kernel/kernel_bridge.c` (file open, read, close), `src/nv2a_gl/nv2a_gl.c` (the Archipelago menu, F4, the notices), `src/input/xinput_device.c` (the controller state, for the traps), `src/kernel/kernel_memory.c` (memory the game frees becomes read-only instead of off-limits: the game reads a little past what it frees), `port/CMakeLists.txt`, and `NOTICE` |
 | `gen_tables.py` | makes `rando_tables.h` from the apworld |
+| `aplogo.py` | makes `rando_aplogo.h`, the Archipelago logo as a texture, from Archipelago's `data/icon.png` (needs Pillow, numpy and scipy) |
 | `port/rando/rando.c`, `rando.h` | the engine side: the soul hook, the connection's life, the menu's requests |
-| `port/rando/rando_ap.cpp` | the glue to APCpp: slot data, locations, items, messages, Death Link |
+| `port/rando/rando_ap.cpp` | the glue to APCpp: slot data, locations, items, messages, Death Link, hints and Hint Points, the souls' scout |
 | `port/rando/rando_checks.c` | checks, items, holding, the crew, the soul counter, refills, traps set off, the save guard, progress put back |
 | `port/rando/rando_traps.c` | what the trap items do: the cans, health, speed and controller changes (Auto Boost presses B for you) |
 | `port/rando/rando_flow.c` | Corn's flow: the New Game skip, the locked-area bounce, the Tower question, the goal, the credits, Test Runs, Death Link, the guard against stages the disc doesn't have |
-| `port/rando/rando_talk.c` | Corn's words and Garage, built at run time from your disc's files and served to the game's own reads (nothing on disk is changed) |
+| `port/rando/rando_talk.c` | Corn's words and Garage, built at run time from your disc's files and served to the game's own reads (nothing on disk is changed); it serves `rando_soul.c`'s `Misc.dat` the same way |
+| `port/rando/rando_soul.c` | the Graffiti Soul as the Archipelago logo and the logo on the Mystery Tape: your copy's `Misc.dat` with those two models changed and the logo's texture added |
+| `port/rando/rando_aplogo.h` | the Archipelago logo as a 128 × 128 DXT3 texture (made by `aplogo.py`) |
 | `port/rando/rando_font.c` | the notices' lettering, from your copy's `jetfont.dat` (`jsrf/jetfont.py` in C) |
 | `port/rando/rando_win_ui.c` | the Connect window (Windows) |
 | `port/rando/rando_track.c`, `rando_track.h` | the tracker's logic (the apworld's rules) and the snapshot the game thread hands to the window |
-| `port/rando/rando_tracker_view.c`, `rando_tracker_view.h` | the tracker window's layout, as shapes and texts (no Windows code) |
+| `port/rando/rando_tracker_view.c`, `rando_tracker_view.h` | the tracker window's layout, as shapes and texts (no Windows code), the Hints page included |
 | `port/rando/rando_tracker_win.c` | the tracker window (Windows): its own thread, drawn with GDI |
 | `port/rando/rando_graffiti.c` | Custom Graffiti: reads the player's picture, writes the game's two formats (TGA and DXT3) and serves them to the game's own reads |
 | `port/rando/rando_graffiti_view.c`, `rando_graffiti_view.h` | the Custom Graffiti window's layout (no Windows code) |
@@ -129,3 +132,5 @@ apworld's locations or items change:
   [jsoncpp](https://github.com/open-source-parsers/jsoncpp) (MIT or public domain),
   [zlib](https://github.com/madler/zlib) (zlib licence) and
   [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) (Apache-2.0 or GPL-2.0-or-later).
+- **The Archipelago logo** (`port/rando/rando_aplogo.h`, and the Graffiti Soul's model drawn after it), (c) 2022
+  Krista Corkos and Christopher Wilson, [CC BY-NC 4.0](http://creativecommons.org/licenses/by-nc/4.0/).
