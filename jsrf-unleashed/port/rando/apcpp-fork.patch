@@ -1,0 +1,380 @@
+diff --git a/Archipelago.cpp b/Archipelago.cpp
+index 2852ec1..a52487e 100644
+--- a/Archipelago.cpp
++++ b/Archipelago.cpp
+@@ -20,6 +20,10 @@
+ #include <string>
+ #include <chrono>
+ #include <functional>
++#ifdef __ANDROID__
++#include <dirent.h>
++#include "ixwebsocket/IXSocketTLSOptions.h"
++#endif
+ #include <utility>
+ #include <vector>
+ #include <algorithm>
+@@ -72,7 +76,13 @@ std::set<int> teams_set;
+ // Callback function pointers
+ std::function<void()> resetItemValues = nullptr;
+ std::function<void(int64_t,bool)> getitemfunc = nullptr;
++std::function<void(int64_t,bool,int,int,int64_t)> getitemflagsfunc = nullptr;   // Archipelago fork (JSRF): flags, finder, location
+ std::function<void(int64_t)> checklocfunc = nullptr;
++std::function<void(int64_t)> missinglocfunc = nullptr;   // Archipelago fork (JSRF): the slot's unchecked locations
++std::function<void()> connectedfunc = nullptr;           // Archipelago fork (JSRF): Connected fully handled
++std::function<void(const AP_Message&)> msgfunc = nullptr;  // Archipelago fork (JSRF): messages handed over, not queued
++std::function<void(std::string, std::string)> retrievedfunc = nullptr;   // Archipelago fork (JSRF): every Retrieved key, as JSON
++int ap_hint_points = -1;                                    // Archipelago fork (JSRF): the slot's hint points (-1 not known)
+ std::function<void(std::vector<AP_NetworkItem>)> locinfofunc = nullptr;
+ std::function<void(std::string, std::string)> recvdeath = nullptr;
+ std::function<void(AP_SetReply)> setreplyfunc = nullptr;
+@@ -152,6 +162,38 @@ void AP_Init(const char* ip, const char* game, const char* player_name, const ch
+ 
+     //Connect to server
+     ix::initNetSystem();
++#ifdef __ANDROID__
++    {   // Archipelago fork (JSRF): Android has no system store IXWebSocket's mbedtls can open, so wss:// failed and
++        // only ws:// worked. Its trusted CAs are one PEM file each (the updatable APEX copy on Android 14 and later,
++        // else the system's): their PEM blocks, in memory, are the CA list.
++        static std::string cas;
++        if (cas.empty()) {
++            const char* dirs[] = { "/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts" };
++            for (const char* d : dirs) {
++                DIR* dir = opendir(d);
++                struct dirent* e;
++                if (!dir) continue;
++                while ((e = readdir(dir)) != NULL) {
++                    if (e->d_name[0] == '.') continue;
++                    std::ifstream f(std::string(d) + "/" + e->d_name, std::ios::binary);
++                    std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
++                    size_t a = text.find("-----BEGIN CERTIFICATE-----"), b = text.find("-----END CERTIFICATE-----");
++                    if (a != std::string::npos && b != std::string::npos && b > a)
++                        cas += text.substr(a, b + 25 - a) + "\n";
++                }
++                closedir(dir);
++                if (!cas.empty()) break;
++            }
++            logfunc(cas.empty() ? "AP: no trusted certificates found: secure connections will fail"
++                                : "AP: secure connections use Android's trusted certificates");
++        }
++        if (!cas.empty()) {
++            ix::SocketTLSOptions tls;
++            tls.caFile = cas;
++            webSocket.setTLSOptions(tls);
++        }
++    }
++#endif
+     webSocket.setUrl("wss://" + ap_ip);
+     webSocket.setOnMessageCallback([](const ix::WebSocketMessagePtr& msg)
+         {
+@@ -285,11 +327,17 @@ void AP_Shutdown() {
+     while (AP_IsMessagePending()) AP_ClearLatestMessage();
+     queueitemrecvmsg = true;
+     map_players.clear();
++    ap_hint_points = -1;   // Archipelago fork (JSRF)
+     map_location_id_name.clear();
+     map_item_id_name.clear();
+     resetItemValues = nullptr;
+     getitemfunc = nullptr;
++    getitemflagsfunc = nullptr;
+     checklocfunc = nullptr;
++    missinglocfunc = nullptr;
++    connectedfunc = nullptr;
++    msgfunc = nullptr;
++    retrievedfunc = nullptr;   // Archipelago fork (JSRF)
+     locinfofunc = nullptr;
+     recvdeath = nullptr;
+     setreplyfunc = nullptr;
+@@ -464,10 +512,76 @@ void AP_SetItemRecvCallback(std::function<void(int64_t,bool)> f_itemrecv) {
+     getitemfunc = f_itemrecv;
+ }
+ 
++void AP_SetItemRecvFlagsCallback(std::function<void(int64_t,bool,int,int,int64_t)> f_itemrecv) {
++    getitemflagsfunc = f_itemrecv;
++}
++
+ void AP_SetLocationCheckedCallback(std::function<void(int64_t)> f_locrecv) {
+     checklocfunc = f_locrecv;
+ }
+ 
++void AP_SetLocationMissingCallback(std::function<void(int64_t)> f_locmissing) {
++    missinglocfunc = f_locmissing;
++}
++
++void AP_SetConnectedCallback(std::function<void()> f_connected) {
++    connectedfunc = f_connected;
++}
++
++void AP_SetMessageCallback(std::function<void(const AP_Message&)> f_msg) {
++    msgfunc = f_msg;
++}
++
++void AP_SetRetrievedCallback(std::function<void(std::string, std::string)> f_retrieved) {
++    retrievedfunc = f_retrieved;
++}
++
++int AP_GetHintPoints() {
++    return ap_hint_points;
++}
++
++void AP_GetAndNotifyRaw(std::string key) {
++    Json::Value req_t;
++    req_t[0]["cmd"] = "Get";
++    req_t[0]["keys"][0] = key;
++    req_t[1]["cmd"] = "SetNotify";
++    req_t[1]["keys"][0] = key;
++    map_serverdata_typemanage[key] = AP_DataType::Raw;
++    APSend(Json::FastWriter().write(req_t));
++}
++
++// Archipelago fork (JSRF): CreateHints (Archipelago 0.6.2+) for some of one player's locations. The server allows it,
++// at no cost, for the client's own locations and for any location that holds one of its own items. Any thread may
++// call it (own JSON writer).
++void AP_CreateHints(int player, std::vector<int64_t> locations, int status) {
++    Json::Value req_t;
++    req_t[0]["cmd"] = "CreateHints";
++    req_t[0]["player"] = player;
++    req_t[0]["locations"] = Json::arrayValue;
++    for (size_t i = 0; i < locations.size(); i++) req_t[0]["locations"].append((Json::Int64)locations[i]);
++    req_t[0]["status"] = status;
++    APSend(Json::FastWriter().write(req_t));
++}
++
++// Archipelago fork (JSRF): data storage "add" on an integer key (starting from 0), with a SetReply to whoever watches
++// it. Any thread may call it (own JSON writer; the key's type is left to AP_GetAndNotifyRaw / AP_SetNotify).
++void AP_DataStorageAddInt(std::string key, int value) {
++    Json::Value req_t;
++    req_t[0]["cmd"] = "Set";
++    req_t[0]["key"] = key;
++    req_t[0]["default"] = 0;
++    req_t[0]["want_reply"] = true;
++    req_t[0]["operations"][0]["operation"] = "add";
++    req_t[0]["operations"][0]["value"] = value;
++    APSend(Json::FastWriter().write(req_t));
++}
++
++// Archipelago fork (JSRF): a new message goes to msgfunc when one is set (then freed), else to the queue
++static void queueMessage(AP_Message* msg) {
++    if (msgfunc) { msgfunc(*msg); delete msg; }
++    else messageQueue.push_back(msg);
++}
++
+ void AP_SetLocationInfoCallback(std::function<void(std::vector<AP_NetworkItem>)> f_locinfrecv) {
+     locinfofunc = f_locinfrecv;
+ }
+@@ -522,7 +636,7 @@ void AP_Say(std::string text) {
+     Json::Value req_t;
+     req_t[0]["cmd"] = "Say";
+     req_t[0]["text"] = text;
+-    APSend(writer.write(req_t));
++    APSend(Json::FastWriter().write(req_t));   // Archipelago fork (JSRF): a writer of its own (Say may come from any thread)
+ }
+ 
+ int AP_GetRoomInfo(AP_RoomInfo* client_roominfo) {
+@@ -782,6 +896,7 @@ bool parse_response(std::string msg, std::string &request) {
+                 return true;
+             }
+         } else if (cmd == "Connected") {
++            if (root[i].isMember("hint_points")) ap_hint_points = root[i]["hint_points"].asInt();   // Archipelago fork (JSRF)
+             // Avoid inconsistency if we disconnected before
+             logfunc("AP: Authenticated");
+             ap_player_id = root[i]["slot"].asInt(); // MUST be called before resetitemvalues, otherwise PrivateServerDataPrefix, GetPlayerID return broken values!
+@@ -799,6 +914,10 @@ bool parse_response(std::string msg, std::string &request) {
+                 int64_t loc_id = root[i]["checked_locations"][j].asInt64();
+                 checklocfunc(loc_id);
+             }
++            if (missinglocfunc) {
++                for (unsigned int j = 0; j < root[i]["missing_locations"].size(); j++)
++                    missinglocfunc(root[i]["missing_locations"][j].asInt64());
++            }
+             for (unsigned int j = 0; j < root[i]["players"].size(); j++) {
+                 AP_NetworkPlayer player = {
+                     root[i]["players"][j]["team"].asInt(),
+@@ -849,6 +968,7 @@ bool parse_response(std::string msg, std::string &request) {
+             resync_serverdata_request.value = &last_item_idx;
+             resync_serverdata_request.type = AP_DataType::Int;
+             AP_GetServerData(&resync_serverdata_request);
++            if (connectedfunc) connectedfunc();   // Archipelago fork (JSRF): checked, missing and slot data all given
+ 
+             Json::Value req_t = Json::arrayValue;
+             if (enable_deathlink && deathlinksupported) {
+@@ -876,6 +996,7 @@ bool parse_response(std::string msg, std::string &request) {
+             return true;
+         } else if (cmd == "Retrieved") {
+             for (auto itr : root[i]["keys"].getMemberNames()) {
++                if (retrievedfunc) retrievedfunc(itr, Json::FastWriter().write(root[i]["keys"][itr]));   // Archipelago fork (JSRF)
+                 if (!map_server_data.count(itr)) continue;
+                 AP_GetServerDataRequest* target = map_server_data[itr];
+                 switch (target->type) {
+@@ -948,7 +1069,12 @@ bool parse_response(std::string msg, std::string &request) {
+                 msg->recvPlayer = recv_player.alias;
+                 msg->sendPlayer = getPlayer(0,root[i]["item"]["player"].asInt()).alias;
+                 msg->text = msg->item + std::string(" was sent to ") + msg->recvPlayer;
+-                messageQueue.push_back(msg);
++                msg->sendSlot = root[i]["item"]["player"].asInt();
++                msg->recvSlot = root[i]["receiving"].asInt();
++                msg->location = root[i]["item"]["location"].asInt64();
++                msg->flags = root[i]["item"]["flags"].asInt();
++                msg->cheat = printType == "ItemCheat";
++                queueMessage(msg);
+             } else if (printType == "Hint") {
+                 AP_NetworkPlayer send_player = getPlayer(0, root[i]["item"]["player"].asInt());
+                 AP_NetworkPlayer recv_player = getPlayer(0, root[i]["receiving"].asInt());
+@@ -960,7 +1086,7 @@ bool parse_response(std::string msg, std::string &request) {
+                 msg->location = getLocationName(send_player.game, root[i]["item"]["location"].asInt64());
+                 msg->checked = root[i]["found"].asBool();
+                 msg->text = std::string("Item ") + msg->item + std::string(" from ") + msg->sendPlayer + std::string(" to ") + msg->recvPlayer + std::string(" at ") + msg->location + std::string((msg->checked ? " (Checked)" : " (Unchecked)"));
+-                messageQueue.push_back(msg);
++                queueMessage(msg);
+             } else if (printType == "Countdown") {
+                 AP_CountdownMessage* msg = new AP_CountdownMessage;
+                 msg->type = AP_MessageType::Countdown;
+@@ -970,7 +1096,7 @@ bool parse_response(std::string msg, std::string &request) {
+                     msg->timer = 0;
+                 }
+                 msg->text = root[i]["data"][0]["text"].asString();
+-                messageQueue.push_back(msg);
++                queueMessage(msg);
+             } else if (printType == "Chat") {
+                 AP_NetworkPlayer sender = getPlayer(0, root[i]["slot"].asInt());
+                 AP_ChatMessage* msg = new AP_ChatMessage;
+@@ -978,16 +1104,17 @@ bool parse_response(std::string msg, std::string &request) {
+                 msg->player = sender.alias;
+                 msg->message = root[i]["message"].asString();
+                 msg->text = msg->player + ": " + msg->message;
+-                messageQueue.push_back(msg);
++                queueMessage(msg);
+             } else if (printType == "ServerChat") {
+                 AP_ServerChatMessage* msg = new AP_ServerChatMessage;
+                 msg->type = AP_MessageType::ServerChat;
+                 msg->message = root[i]["message"].asString();
+                 msg->text = "[Server]: " + msg->message;
+-                messageQueue.push_back(msg);
++                queueMessage(msg);
+             } else {
+                 AP_Message* msg = new AP_Message;
+                 msg->text = "";
++                msg->json_type = printType;   // Archipelago fork (JSRF): "CommandResult" for the answer to our own command
+                 for (auto itr : root[i]["data"]) {
+                     if (itr.get("type","").asString() == "player_id") {
+                         msg->text += getPlayer(0, itr["text"].asInt()).alias;
+@@ -995,7 +1122,7 @@ bool parse_response(std::string msg, std::string &request) {
+                         msg->text += itr["text"].asString();
+                     }
+                 }
+-                messageQueue.push_back(msg);
++                queueMessage(msg);
+             }
+         } else if (cmd == "LocationInfo") {
+             std::vector<AP_NetworkItem> locations;
+@@ -1022,7 +1149,11 @@ bool parse_response(std::string msg, std::string &request) {
+             for (unsigned int j = 0; j < root[i]["items"].size(); j++) {
+                 int64_t item_id = root[i]["items"][j]["item"].asInt64();
+                 notify = (item_idx == 0 && last_item_idx <= j && multiworld) || item_idx != 0;
+-                getitemfunc(item_id, notify);
++                if (getitemflagsfunc)   // Archipelago fork (JSRF)
++                    getitemflagsfunc(item_id, notify, root[i]["items"][j]["flags"].asInt(), root[i]["items"][j]["player"].asInt(),
++                                     root[i]["items"][j]["location"].asInt64());
++                else
++                    getitemfunc(item_id, notify);
+                 if (queueitemrecvmsg && notify) {
+                     AP_ItemRecvMessage* msg = new AP_ItemRecvMessage;
+                     AP_NetworkPlayer sender = getPlayer(0, root[i]["items"][j]["player"].asInt());
+@@ -1030,7 +1161,7 @@ bool parse_response(std::string msg, std::string &request) {
+                     msg->item = getItemName(ap_game, item_id);
+                     msg->sendPlayer = sender.alias;
+                     msg->text = std::string("Received ") + msg->item + std::string(" from ") + msg->sendPlayer;
+-                    messageQueue.push_back(msg);
++                    queueMessage(msg);
+                 }
+             }
+             last_item_idx = item_idx == 0 ? root[i]["items"].size() : last_item_idx + root[i]["items"].size();
+@@ -1047,6 +1178,9 @@ bool parse_response(std::string msg, std::string &request) {
+             request.want_reply = false;
+             AP_SetServerData(&request);
+         } else if (cmd == "RoomUpdate") {
++            if (root[i].isMember("hint_points")) ap_hint_points = root[i]["hint_points"].asInt();   // Archipelago fork (JSRF)
++            if (root[i].isMember("hint_cost")) lib_room_info.hint_cost = root[i]["hint_cost"].asInt();
++            if (root[i].isMember("location_check_points")) lib_room_info.location_check_points = root[i]["location_check_points"].asInt();
+             //Sync checks with server
+             for (unsigned int j = 0; j < root[i]["checked_locations"].size(); j++) {
+                 int64_t loc_id = root[i]["checked_locations"][j].asInt64();
+diff --git a/Archipelago.h b/Archipelago.h
+index 8e9e69f..64995ef 100644
+--- a/Archipelago.h
++++ b/Archipelago.h
+@@ -57,6 +57,14 @@ void AP_SetItemClearCallback(std::function<void()> f_itemclr);
+ void AP_SetItemRecvCallback(std::function<void(int64_t,bool)> f_itemrecv);
+ //Parameter Function must mark given location id as checked
+ void AP_SetLocationCheckedCallback(std::function<void(int64_t)> f_locrecv);
++//Archipelago fork (JSRF): like AP_SetItemRecvCallback (and used in its place when set), also given the item's flags
++//(1 progression, 2 useful, 4 trap), the slot number of the player who found it and where (the finder's location id;
++//-2 starting inventory, -1 given by the server)
++void AP_SetItemRecvFlagsCallback(std::function<void(int64_t,bool,int,int,int64_t)> f_itemrecv);
++//Archipelago fork (JSRF): Parameter Function is given each of the slot's unchecked locations when the connection is made
++void AP_SetLocationMissingCallback(std::function<void(int64_t)> f_locmissing);
++//Archipelago fork (JSRF): Parameter Function is called once the Connected packet is fully handled (after the slot data)
++void AP_SetConnectedCallback(std::function<void()> f_connected);
+ 
+ /* Optional Callback Functions */
+ 
+@@ -104,12 +112,17 @@ struct AP_Message {
+ 
+     AP_MessageType type = AP_MessageType::Plaintext;
+     std::string text;
++    std::string json_type;   // Archipelago fork (JSRF): the PrintJSON "type" of a Plaintext message ("CommandResult" ...)
+ };
+ 
+ struct AP_ItemSendMessage : AP_Message {
+     std::string item;
+     std::string recvPlayer;
+     std::string sendPlayer;
++    int sendSlot = -1, recvSlot = -1;   // Archipelago fork (JSRF): who found it and who gets it
++    int64_t location = -1;              // Archipelago fork (JSRF): where it was found (the sender's location id)
++    int flags = 0;                      // Archipelago fork (JSRF): 1 progression, 2 useful, 4 trap
++    bool cheat = false;                 // Archipelago fork (JSRF): an ItemCheat (sent by the server), not a found item
+ };
+ 
+ struct AP_ItemRecvMessage : AP_Message {
+@@ -141,6 +154,20 @@ struct AP_ServerChatMessage : AP_Message {
+ /* Message Management Functions */
+ 
+ bool AP_IsMessagePending();
++//Archipelago fork (JSRF): each message goes to this function (on APCpp's thread) instead of the queue, and is freed after
++void AP_SetMessageCallback(std::function<void(const AP_Message&)> f_msg);
++//Archipelago fork (JSRF): every key of a Retrieved packet (the answer to Get), with its value as JSON text, on the
++//network thread; also the keys no AP_GetServerData asked for
++void AP_SetRetrievedCallback(std::function<void(std::string, std::string)> f_retrieved);
++//Archipelago fork (JSRF): the slot's hint points, from the Connected and RoomUpdate packets (-1 before the first)
++int AP_GetHintPoints();
++//Archipelago fork (JSRF): ask for a stored-data key now (the answer goes to the Retrieved callback) and on every change
++//(SetReply callback, value as JSON); for the server's read-only keys, such as _read_hints_<team>_<slot>
++void AP_GetAndNotifyRaw(std::string key);
++// Archipelago fork (JSRF): CreateHints for one player's locations (status: HintStatus, 0 unspecified, 30 priority)
++void AP_CreateHints(int player, std::vector<int64_t> locations, int status);
++// Archipelago fork (JSRF): data storage "add" on an integer key (default 0), wanting a SetReply
++void AP_DataStorageAddInt(std::string key, int value);
+ void AP_ClearLatestMessage();
+ AP_Message* AP_GetLatestMessage();
+ 
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 6efe830..07d157d 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -7,7 +7,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
+ set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON)
+ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+ 
+-add_library(APCpp SHARED Archipelago.cpp Archipelago_DataStorageSim.cpp Archipelago_Gifting.cpp)
++add_library(APCpp STATIC Archipelago.cpp Archipelago_DataStorageSim.cpp Archipelago_Gifting.cpp)
+ 
+ # Allows users to use APCpp as a dependency
+ target_include_directories(APCpp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+@@ -73,7 +73,7 @@ include_directories(IXWebSocket)
+ target_link_libraries(APCpp ixwebsocket)
+ 
+ if (MINGW)
+-    target_link_libraries(APCpp -static -static-libstdc++ -static-libgcc)
++    # Archipelago fork: static, linked into the engine with one shared C++ runtime (libc++.dll)
+     target_link_options(APCpp PRIVATE "-Wl,-u,__mingw_fe_dfl_env") # HACK: Workaround bug in MSYS leaving undefined symbol
+ endif(MINGW)
+ 
