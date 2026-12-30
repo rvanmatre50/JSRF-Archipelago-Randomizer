@@ -1,0 +1,1310 @@
+diff --git a/NOTICE b/NOTICE
+index dcbe98d..65e7f6d 100644
+--- a/NOTICE
++++ b/NOTICE
+@@ -137,4 +137,40 @@ Reference material (no code taken)
+   for them.
+ 
+ 
++Archipelago client -- port/rando/ (from the jsrf-archipelago repository)
++-------------------------------------------------------------------------
++
++  The Archipelago connection, built when JSRF_APCPP_DIR is given (see
++  jsrf-unleashed/README.md in the jsrf-archipelago repository), links these
++  statically. Their source is not in this repository; each keeps its own
++  licence, and a Windows package carries the texts in its licences folder
++  (port/rando/package_ap.sh).
++
++    APCpp          https://github.com/N00byKing/APCpp
++                   LGPL-2.1; patched by port/rando/apcpp-fork.patch
++    IXWebSocket    https://github.com/machinezone/IXWebSocket   BSD-3-Clause
++    jsoncpp        https://github.com/open-source-parsers/jsoncpp   MIT or public domain
++    zlib           https://github.com/madler/zlib   zlib licence
++    Mbed TLS       https://github.com/Mbed-TLS/mbedtls   Apache-2.0 or GPL-2.0-or-later
++
++  port/rando/stb_image.h is stb_image 2.34 by Sean Barrett
++  (https://github.com/nothings/stb), MIT or public domain (its licence is at
++  the end of the file); Custom Graffiti reads the player's pictures with it.
++
++  The Archipelago logo, (c) 2022 by Krista Corkos and Christopher Wilson, is
++  licensed under CC BY-NC 4.0 (http://creativecommons.org/licenses/by-nc/4.0/).
++  The Graffiti Soul's model (port/rando/rando_soul.c) is drawn after it: six
++  balls in a ring in the logo's colours, made more saturated.
++  port/rando/rando_aplogo.h is the logo itself as a texture for the Mystery
++  Tape, made by tools/archipelago/aplogo.py from Archipelago's data/icon.png:
++  shrunk a little, a black border added around its circles. Both models are
++  built at run time from the player's own copy of the game; the game's own
++  model data is not in this repository.
++
++  port/rando/rando_tables.h is generated from the JSRF apworld's data
++  (tools/archipelago/gen_tables.py). port/rando/rando_font.c reads the
++  lettering from the player's own copy of the game at run time; no game data
++  is in this repository.
++
++
+ Contributors to xboxrecomp itself are credited in CONTRIBUTORS.md.
+diff --git a/launcher/android/AndroidManifest.xml b/launcher/android/AndroidManifest.xml
+index b577b18..a5ed056 100644
+--- a/launcher/android/AndroidManifest.xml
++++ b/launcher/android/AndroidManifest.xml
+@@ -14,6 +14,8 @@
+ 
+     <!-- Controllers' rumble, through SDL. -->
+     <uses-permission android:name="android.permission.VIBRATE" />
++    <!-- Archipelago fork: the connection to the Archipelago server. -->
++    <uses-permission android:name="android.permission.INTERNET" />
+ 
+     <application
+         android:label="@string/app_name"
+diff --git a/launcher/android/build_apk.sh b/launcher/android/build_apk.sh
+index bc75b8c..a29ede9 100755
+--- a/launcher/android/build_apk.sh
++++ b/launcher/android/build_apk.sh
+@@ -19,6 +19,11 @@
+ #
+ # Writes <out dir>/JSRF-Unleashed-android-arm64.apk; the work is kept in
+ # <out dir>/android-work.
++#
++# Archipelago fork: JSRF_APCPP_DIR (an APCpp checkout with port/rando/apcpp-fork.patch applied) builds the
++# Archipelago client in, with its panels (port/rando/android/java); the app is then "JSRF Archipelago",
++# com.jumatt.jsrfunleashed.archipelago (JSRF_APP_ID), so it installs beside JSRF Unleashed, and the APK is
++# JSRF-Unleashed-Archipelago-android-arm64.apk.
+ set -euo pipefail
+ here="$(cd "$(dirname "$0")" && pwd)"
+ repo="$(cd "$here/../.." && pwd)"
+@@ -58,6 +63,7 @@ echo "== the engine (libmain.so)"
+ cmake -S "$repo/port" -B "$W/engine" -G "$GENERATOR" -DCMAKE_TOOLCHAIN_FILE="$TC" \
+       -DANDROID_ABI=$ABI -DANDROID_PLATFORM=android-$API -DCMAKE_BUILD_TYPE=Release \
+       -DJSRF_VERSION="$VER" -DJSRF_GEN_DIR="$GEN" \
++      ${JSRF_APCPP_DIR:+-DJSRF_APCPP_DIR="$JSRF_APCPP_DIR"} \
+       -DSDL2_DIR="$W/sdl-install/lib/cmake/SDL2" > "$W/engine-configure.log"
+ # Past the first failure, so that one build lists every error.
+ if [ "$GENERATOR" = Ninja ]; then KEEP="-k 0"; else KEEP="-k"; fi
+@@ -85,14 +91,35 @@ cp "$repo/NOTICE" "$W/assets/licences/NOTICE.txt"
+ cp "$repo/LICENSES/LGPL-2.1.txt" "$W/assets/licences/LGPL-2.1.txt"
+ cp "$repo/LICENSES/MIT-JSRF-Recomp.txt" "$W/assets/licences/MIT-JSRF-Recomp.txt"
+ cp "$SDLSRC/LICENSE.txt" "$W/assets/licences/SDL2-LICENSE.txt"
++if [ -n "${JSRF_APCPP_DIR:-}" ]; then   # Archipelago fork: the client's parts
++    cp "$JSRF_APCPP_DIR/LICENSE" "$W/assets/licences/APCpp-LICENSE.txt"
++    cp "$JSRF_APCPP_DIR/IXWebSocket/LICENSE.txt" "$W/assets/licences/IXWebSocket-LICENSE.txt"
++    cp "$JSRF_APCPP_DIR/jsoncpp/LICENSE" "$W/assets/licences/jsoncpp-LICENSE.txt"
++    cp "$JSRF_APCPP_DIR/zlib/LICENSE" "$W/assets/licences/zlib-LICENSE.txt"
++    cp "$(ls -d "$W"/engine/apcpp/mbedtls-*/LICENSE "$W"/engine/mbedtls-*/LICENSE 2>/dev/null | head -1)" \
++       "$W/assets/licences/mbedtls-LICENSE.txt"
++    sed -n '/^This software is available under 2 licenses/,/^\*\//p' "$repo/port/rando/stb_image.h" | sed '$d' \
++        > "$W/assets/licences/stb_image-LICENSE.txt"
++    printf '%s\n' "The Archipelago logo is (c) 2022 by Krista Corkos and Christopher Wilson and is licensed under" \
++        "Attribution-NonCommercial 4.0 International (CC BY-NC 4.0). To view a copy of this license, visit" \
++        "http://creativecommons.org/licenses/by-nc/4.0/" > "$W/assets/licences/Archipelago-logo-LICENSE.txt"
++    APP_ID="${JSRF_APP_ID:-com.jumatt.jsrfunleashed.archipelago}"
++    APK_NAME=JSRF-Unleashed-Archipelago-android-arm64.apk
++    EXTRA_JAVA="$repo/port/rando/android/java"
++else
++    APP_ID="${JSRF_APP_ID:-}"
++    APK_NAME=JSRF-Unleashed-android-arm64.apk
++    EXTRA_JAVA=
++fi
+ 
+ mkdir -p "$W/gen" "$W/classes" "$W/dex" "$W/apk/lib/$ABI"
+ "$BT/aapt2" compile --dir "$R" -o "$W/res.zip"
+ "$BT/aapt2" link -o "$W/base.apk" -I "$JAR" --manifest "$here/AndroidManifest.xml" \
+     --min-sdk-version $API --target-sdk-version $TARGET \
+     --version-code "$VCODE" --version-name "$VER" \
++    ${APP_ID:+--rename-manifest-package "$APP_ID"} \
+     -A "$W/assets" --java "$W/gen" "$W/res.zip"
+-find "$SDLSRC/android-project/app/src/main/java" "$here/java" "$W/gen" -name '*.java' > "$W/sources.txt"
++find "$SDLSRC/android-project/app/src/main/java" "$here/java" $EXTRA_JAVA "$W/gen" -name '*.java' > "$W/sources.txt"
+ javac -source 11 -target 11 -nowarn -Xlint:-options -encoding UTF-8 \
+       -cp "$JAR" -d "$W/classes" @"$W/sources.txt"
+ find "$W/classes" -name '*.class' > "$W/classes.txt"
+@@ -113,7 +140,7 @@ if [ ! -f "$KS" ]; then
+     keytool -genkeypair -keystore "$KS" -alias jsrf -keyalg RSA -keysize 4096 -validity 36500 \
+             -dname "CN=JSRF Unleashed (test)" -storepass:file "$PASS" -keypass:file "$PASS" > /dev/null 2>&1
+ fi
+-APK="$OUT/JSRF-Unleashed-android-arm64.apk"
++APK="$OUT/$APK_NAME"
+ # The key's password is the keystore's (a PKCS12 keystore has only the one);
+ # naming the same file for --key-pass as well would read its second line.
+ "$BT/apksigner" sign --ks "$KS" --ks-key-alias jsrf --ks-pass "file:$PASS" \
+diff --git a/launcher/android/java/com/jumatt/jsrfunleashed/JsrfActivity.java b/launcher/android/java/com/jumatt/jsrfunleashed/JsrfActivity.java
+index f0b4515..346fa33 100644
+--- a/launcher/android/java/com/jumatt/jsrfunleashed/JsrfActivity.java
++++ b/launcher/android/java/com/jumatt/jsrfunleashed/JsrfActivity.java
+@@ -72,6 +72,14 @@ public class JsrfActivity extends SDLActivity
+         mInput = (InputManager) getSystemService(INPUT_SERVICE);
+         if (mInput != null) mInput.registerInputDeviceListener(this, null);
+         updateControls();
++        Archipelago.onGameStart(this);      /* Archipelago fork: no server and slot yet, so ask for them */
++    }
++
++    /* Archipelago fork: the picture picker's answer, for Custom Graffiti (Archipelago.java) */
++    @Override
++    protected void onActivityResult(int request, int result, android.content.Intent data) {
++        if (Archipelago.onActivityResult(this, request, result, data)) return;
++        super.onActivityResult(request, result, data);
+     }
+ 
+     @Override
+@@ -181,6 +189,7 @@ public class JsrfActivity extends SDLActivity
+         final int scale = Settings.get(this, "scale", 2);
+         final boolean vib = Settings.get(this, "vibration", 1) != 0;
+         String[] items = {
++            "Archipelago",                                   /* Archipelago fork: Connect, Tracker, Custom Graffiti */
+             "Widescreen: " + (wide ? "on" : "off"),
+             "On-screen controls: " + (touch ? "shown" : "hidden"),
+             "Resolution: " + scale + "x",
+@@ -192,7 +201,9 @@ public class JsrfActivity extends SDLActivity
+         };
+         mPad.reset();
+         dialog().setTitle("JSRF Unleashed " + nativeVersion())
+-            .setItems(items, (d, which) -> {
++            .setItems(items, (d, item) -> {
++                if (item == 0) { Archipelago.menu(this); return; }   /* Archipelago fork */
++                int which = item - 1;
+                 switch (which) {
+                 case 0:
+                     nativeSetWidescreen(!wide);
+diff --git a/launcher/android/res/values/strings.xml b/launcher/android/res/values/strings.xml
+index 0e844b4..abb9b83 100644
+--- a/launcher/android/res/values/strings.xml
++++ b/launcher/android/res/values/strings.xml
+@@ -1,4 +1,4 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <string name="app_name">JSRF Unleashed</string>
++    <string name="app_name">JSRF Archipelago</string>
+ </resources>
+diff --git a/port/CMakeLists.txt b/port/CMakeLists.txt
+index 65b07e8..cb08964 100644
+--- a/port/CMakeLists.txt
++++ b/port/CMakeLists.txt
+@@ -208,6 +208,34 @@ file(WRITE "${JSRF_SEED_C}.new"
+     "const size_t jsrf_shader_seed_len = ${_jsrf_seed_len};\n")
+ configure_file("${JSRF_SEED_C}.new" "${JSRF_SEED_C}" COPYONLY)
+ target_sources(jsrf_recomp PRIVATE "${JSRF_SEED_C}")
++target_sources(jsrf_recomp PRIVATE rando/rando.c rando/rando_talk.c rando/rando_font.c   # Archipelago fork
++                                   rando/rando_graffiti.c rando/rando_soul.c)
++if(WIN32)
++    target_sources(jsrf_recomp PRIVATE rando/rando_win_ui.c)   # Archipelago fork: the Connect window
++endif()
++# Archipelago fork: the connection to an Archipelago server, through APCpp
++# (github.com/N00byKing/APCpp, LGPL-2.1), built static from a checkout with
++# rando/apcpp-fork.patch applied (git apply). Empty = no connection (the
++# offline seed file still works).
++set(JSRF_APCPP_DIR "" CACHE PATH "APCpp checkout for the Archipelago connection (Archipelago fork)")
++if(JSRF_APCPP_DIR)
++    enable_language(CXX)
++    add_subdirectory("${JSRF_APCPP_DIR}" "${CMAKE_BINARY_DIR}/apcpp")
++    target_sources(jsrf_recomp PRIVATE rando/rando_ap.cpp rando/rando_checks.c rando/rando_flow.c rando/rando_track.c
++                                       rando/rando_traps.c rando/rando_gen.c rando/rando_local.c)
++    if(WIN32)   # the tracker window (Archipelago > Tracker..., F4) and Custom Graffiti
++        target_sources(jsrf_recomp PRIVATE rando/rando_tracker_view.c rando/rando_tracker_win.c
++                                           rando/rando_graffiti_view.c rando/rando_graffiti_win.c
++                                           rando/rando_offline_win.c)
++        target_link_libraries(jsrf_recomp PRIVATE comdlg32)
++    elseif(ANDROID)   # the same, as panels over the game (rando/android/java, through rando_android.c)
++        target_sources(jsrf_recomp PRIVATE rando/rando_tracker_view.c rando/rando_graffiti_view.c
++                                           rando/rando_android.c)
++    endif()
++    target_link_libraries(jsrf_recomp PRIVATE APCpp)
++    target_compile_definitions(jsrf_recomp PRIVATE RANDO_AP=1)
++    set_source_files_properties(rando/rando_ap.cpp PROPERTIES COMPILE_OPTIONS "-std=c++17")
++endif()
+ 
+ if(IOS)
+     # The iPhone / iPad app around the engine (ios/jsrf_ios.m: the window,
+diff --git a/port/recomp_manual.c b/port/recomp_manual.c
+index 0797bdc..bd68cf3 100644
+--- a/port/recomp_manual.c
++++ b/port/recomp_manual.c
+@@ -986,6 +986,10 @@ static void cri_census(uint32_t va)
+  * it starts a grind -- and log the player's position every 0.2 s for 5 s
+  * after. */
+ static float s_player_pos[3];
++static uint32_t s_cam_va;               /* test only: the camera (+0x44 position, +0x5C what it looks at) */
++static uint32_t s_soul_cur;            /* the soul being drawn (sub_00044400), while its models are tinted */
++static uint32_t s_soul_tint[2];        /* colours for its models A (body) and B (glow); 0 = the game's */
++static volatile uint32_t s_soul_tint_now;
+ static uint32_t s_player_va;
+ static uint32_t robo_rail(const uint8_t *m, uint32_t h)
+ {
+@@ -2118,6 +2122,7 @@ extern void sub_00051FC0_gen(void);
+ void sub_00051FC0(void)
+ {
+     static int init = -1, log_on; static double t; static uint32_t id, last_state = 0xFFFFFFFFu;
++    { extern void rando_flow_tick(uint32_t); rando_flow_tick(g_ecx); }   /* Archipelago fork (port/rando) */
+     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
+     uint32_t flow = g_ecx;
+     if (init < 0) {
+@@ -4346,6 +4351,93 @@ void sub_00154420(void)
+ }
+ 
+ 
++/* A Graffiti Soul's draw, sub_00044400(pass) (ecx = the soul, vtable 0x1CA748; +0x44 its position, +0x88 its soul
++ * bit): pass 13 draws model [+0x8C] (its body, bank 0xb model 4: the Archipelago logo in this fork, rando_soul.c) and
++ * then [+0x90] (its glow: the halo and the light rays, model 5) with motion [+0x94]. The glow takes the colour of
++ * what the soul's location holds (rando_soul_glow: progression plum, useful blue; anything else the game's white),
++ * through the model draw (sub_00047690) and the material colour (sub_00150D90) below.
++ * Test only: JSRF_SOUL_LOG=1 logs a soul every 2 s; JSRF_SOUL_TINT="body,glow" (hex RGB, 0 = the game's) colours
++ * every soul; JSRF_SOUL_SHOW="dist,height" draws every soul in front of the camera. */
++uint32_t rando_soul_glow(uint32_t bit);   /* rando/rando_checks.c */
++extern void sub_00044400_gen(void);
++void sub_00044400(void)
++{
++    static int on = -1, tint = -1; static double last; static uint32_t test_tint[2];
++    uint32_t soul = g_ecx, pass = GARG(1);
++    if (on < 0) on = getenv("JSRF_SOUL_LOG") != NULL;
++    if (tint < 0) {
++        const char *e = getenv("JSRF_SOUL_TINT");
++        tint = e && sscanf(e, "%x,%x", &test_tint[0], &test_tint[1]) >= 1;
++        if (tint == 1 && !strchr(e, ',')) test_tint[1] = test_tint[0];
++    }
++    if (on && pass == 13 && pad_now() - last > 2.0) {
++        const float *f = (const float *)((uint8_t *)g_xbox_mem_offset + soul + 0x44);
++        uint32_t a = MEM32(soul + 0x8C), b = MEM32(soul + 0x90);
++        last = pad_now();
++        fprintf(stderr, "[SOUL] t=%.1f soul %08X bit %u at %.1f %.1f %.1f; model A %08X (type %u) B %08X (type %u); glow %06X\n",
++                pad_now(), soul, MEM32(soul + 0x88), f[0], f[1], f[2], a, MEM32(a + 0x10), b, MEM32(b + 0x10),
++                rando_soul_glow(MEM32(soul + 0x88)));
++    }
++    s_soul_cur = 0;
++    if (pass == 13) {
++        if (tint == 1) { s_soul_tint[0] = test_tint[0]; s_soul_tint[1] = test_tint[1]; }
++        else { s_soul_tint[0] = 0; s_soul_tint[1] = rando_soul_glow(MEM32(soul + 0x88)); }
++        if (s_soul_tint[0] || s_soul_tint[1]) s_soul_cur = soul;
++    }
++    {   /* test only (JSRF_SOUL_SHOW="dist,height"): draw every soul in front of the camera, to look at it */
++        static int show = -1; static float sd, sh;
++        if (show < 0) { const char *e = getenv("JSRF_SOUL_SHOW"); show = e && sscanf(e, "%f,%f", &sd, &sh) == 2; }
++        if (show == 1 && s_cam_va >= 0x10000u) {
++            float *pos = (float *)((uint8_t *)g_xbox_mem_offset + soul + 0x44), keep[3];
++            const float *c = (const float *)((uint8_t *)g_xbox_mem_offset + s_cam_va);
++            float fx = c[0x5C / 4] - c[0x44 / 4], fz = c[0x64 / 4] - c[0x4C / 4], l = sqrtf(fx * fx + fz * fz);
++            if (l > 0.001f) {
++                memcpy(keep, pos, sizeof keep);
++                pos[0] = c[0x44 / 4] + fx / l * sd; pos[1] = s_player_pos[1] + sh; pos[2] = c[0x4C / 4] + fz / l * sd;
++                sub_00044400_gen(); s_soul_cur = 0;
++                memcpy(pos, keep, sizeof keep);
++                return;
++            }
++        }
++    }
++    sub_00044400_gen(); s_soul_cur = 0;
++}
++
++/* test only: a Mystery Tape lying in a level, sub_000445A0(pass) (ecx = the tape, vtable 0x1CA6C8; +0x44 its
++ * position, +0x50 its number, +0x54 its model: bank 0xb model 17; +0x60 shown). JSRF_TAPE_LOG=1 logs one every 2 s;
++ * JSRF_TAPE_SHOW="dist,height" draws every tape in front of the camera, shown or not. */
++extern void sub_000445A0_gen(void);
++void sub_000445A0(void)
++{
++    static int on = -1, show = -1; static double last; static float sd, sh;
++    uint32_t tape = g_ecx, pass = GARG(1);
++    if (on < 0) on = getenv("JSRF_TAPE_LOG") != NULL;
++    if (show < 0) { const char *e = getenv("JSRF_TAPE_SHOW"); show = e && sscanf(e, "%f,%f", &sd, &sh) == 2; }
++    if (on && pad_now() - last > 2.0) {
++        const float *f = (const float *)((uint8_t *)g_xbox_mem_offset + tape + 0x44);
++        uint32_t mdl = MEM32(tape + 0x54);
++        last = pad_now();
++        fprintf(stderr, "[TAPE] t=%.1f tape %08X number %u shown %u at %.1f %.1f %.1f; model %08X type %u\n", pad_now(), tape,
++                MEM32(tape + 0x50), MEM32(tape + 0x60), f[0], f[1], f[2], mdl, MEM32(mdl + 0x10));
++    }
++    if (show == 1 && s_cam_va >= 0x10000u) {
++        float *pos = (float *)((uint8_t *)g_xbox_mem_offset + tape + 0x44), keep[3];
++        const float *c = (const float *)((uint8_t *)g_xbox_mem_offset + s_cam_va);
++        float fx = c[0x5C / 4] - c[0x44 / 4], fz = c[0x64 / 4] - c[0x4C / 4], l = sqrtf(fx * fx + fz * fz);
++        uint32_t shown = MEM32(tape + 0x60);
++        if (l > 0.001f) {
++            memcpy(keep, pos, sizeof keep);
++            pos[0] = c[0x44 / 4] + fx / l * sd; pos[1] = s_player_pos[1] + sh; pos[2] = c[0x4C / 4] + fz / l * sd;
++            MEM32(tape + 0x60) = 1;
++            sub_000445A0_gen();
++            MEM32(tape + 0x60) = shown;
++            memcpy(pos, keep, sizeof keep);
++            return;
++        }
++    }
++    sub_000445A0_gen();
++}
++
+ /* ---- a graffiti mesh's draw ---------------------------------------------------
+  * sub_00042EE0 (ecx = the spot's mesh, spot +0x90) draws a sprayed spot: the
+  * mesh's texture (+8: count, id) on stages 0-3, c0 = (256, 1, 0, 0.5), and per
+@@ -4972,6 +5064,17 @@ void sub_000A5070(void)
+             s_player_pos[0] = chf[0xCA4 / 4]; s_player_pos[1] = chf[0xCA8 / 4];
+             s_player_pos[2] = chf[0xCAC / 4];
+             s_player_va = who;
++            s_cam_va = cam;
++        }
++    }
++    {   /* test only (JSRF_RAMDUMP="t:path"): once, at time t, write the guest's 64 MB of memory to a file */
++        static int st = -1; static double t; static char path[512];
++        if (st < 0) { const char *e = getenv("JSRF_RAMDUMP"); st = e && sscanf(e, "%lf:%511s", &t, path) == 2; }
++        if (st == 1 && pad_now() >= t) {
++            FILE *f = fopen(path, "wb");
++            st = 2;
++            if (f) { fwrite((uint8_t *)g_xbox_mem_offset, 1, 64u << 20, f); fclose(f); }
++            fprintf(stderr, "[RAMDUMP] t=%.1f wrote %s\n", pad_now(), path);
+         }
+     }
+     save_menu_open_step();
+@@ -5339,3 +5442,379 @@ static void area_pass(void (*gen)(void))
+ void sub_0006B6A0(void) { area_pass(sub_0006B6A0_gen); }
+ void sub_0006B8F0(void) { area_pass(sub_0006B8F0_gen); }
+ void sub_0006C360(void) { area_pass(sub_0006C360_gen); }
++
++/* ---- Archipelago fork: game hooks (port/rando) --------------------------------
++ * sub_00039E80: the flag manager's "soul N picked up" (thiscall, ecx = 0x1EFFB0,
++ * one argument, ret 4): sets soul N's Get and Possess bits. Wrapped so the
++ * randomizer sees every soul the moment the game records it. */
++#include "rando/rando.h"
++extern void sub_00039E80_gen(void);
++void sub_00039E80(void)
++{
++    uint32_t soul = GARG(1);
++    int had = rando_soul_had(soul);
++    sub_00039E80_gen();
++    rando_soul_picked(soul, had);
++}
++
++/* Hinted tag spots drawn green: a tag spot that holds a hinted item (anyone's,
++ * not found yet; rando_spot_hinted) gets a green spinning marker and a green
++ * dot on the pause map.
++ *   The pause map's dots are lit: the map sets a white light before them. So
++ *   the light is made green around exactly that draw, with the game's own
++ *   device methods, and put back after: vt+0x54 = sub_0014FBB0 (light 0's
++ *   colour as D3DCOLOR, kept as floats at 0x264CA4; 0 turns the light off) and
++ *   vt+0x58 = sub_0014FDB0 (D3DRS_AMBIENT, kept at 0x19E284). The dot's own
++ *   orange is multiplied by the light, so it comes out green.
++ *   The spinning marker over a spot (the "arrow": one shared model per spot
++ *   size, drawn by sub_0003F9E0 in pass 6) is a model type that turns the
++ *   lighting off (type 5, sub_00048DB0): its colour is its mesh's material
++ *   colour, a D3DCOLOR the draw reads back with device vt+0x1BC =
++ *   sub_00150D90(id, 0x20, out) and hands its vertex shader as a constant.
++ *   So while a hinted spot's arrow model is being drawn (model vt+0x14 =
++ *   sub_00047690, ecx = that model) the colour read back is made green, alpha
++ *   kept (all five sizes' arrow models are type 5). Both changes ride in the
++ *   pushbuffer in draw order; nothing in the game's data changes. Seen in a
++ *   test run (Linux, Dogenzaka Hill, a hinted Tag 07): the olive markers and
++ *   the orange dot come out green, every other spot as before. */
++#define RANDO_DEVICE_PTR   0x251D6Cu
++#define RANDO_LIGHT0_DIFF  0x264CA4u
++#define RANDO_RS_AMBIENT   0x19E284u
++#define RANDO_GREEN_LIGHT  0x0200FF00u   /* green at twice the strength: the top byte is a multiplier (0 = 1) */
++#define RANDO_GREEN_AMB    0x00006000u
++extern void sub_0014FBB0(void);
++extern void sub_0014FDB0(void);
++typedef struct { uint32_t light, ambient; int on; } RandoTint;
++static volatile int s_rando_arrow_window, s_rando_arrow_draw;   /* inside a hinted spot's draw / its arrow's */
++static uint32_t s_rando_arrow_mdl;
++/* The pause map's souls and characters are drawn one after another from lists, each with one shared dot model: a
++ * sequence says, for one place in the game's code that draws them (the return address of its model draw), which of
++ * those draws, in order, is of a hinted one (rando_map_seq_*). */
++typedef struct { uint32_t ra; uint32_t light; int n, at; uint8_t hint[128]; } RandoDotSeq;
++static RandoDotSeq s_rando_seq[3];
++static volatile int s_rando_seq_on;
++static uint32_t rando_mem32(uint32_t a) { return *(uint32_t *)((uint8_t *)g_xbox_mem_offset + a); }
++/* light 0's colour as sub_0014FBB0 takes it back (sub_00156120: each channel
++ * times (signed top byte, 0 = 1) / 255), from the floats it keeps */
++static uint32_t rando_light_color(uint32_t at)
++{
++    float f[3], top = 0.0f;
++    uint32_t c = 0, mul = 1;
++    int i;
++    for (i = 0; i < 3; i++) {
++        uint32_t b = *(uint32_t *)((uint8_t *)g_xbox_mem_offset + at + 4u * (uint32_t)i);
++        memcpy(&f[i], &b, 4);
++        if (!(f[i] > 0.0f)) f[i] = 0.0f;
++        if (f[i] > top) top = f[i];
++    }
++    if (top > 1.0f) mul = top >= 127.0f ? 127u : (uint32_t)top + ((float)(uint32_t)top < top ? 1u : 0u);
++    for (i = 0; i < 3; i++) {
++        float v = f[i] * 255.0f / (float)mul + 0.5f;
++        c = c << 8 | (v >= 255.0f ? 255u : (uint32_t)v);
++    }
++    return (mul > 1 ? mul << 24 : 0u) | c;
++}
++static void rando_device_call(void (*fn)(void), uint32_t va, uint32_t value)
++{
++    uint32_t a[2];
++    a[0] = rando_mem32(RANDO_DEVICE_PTR);
++    a[1] = value;
++    guest_call_cdecl(fn, va, 2, a);
++}
++static void rando_tint_on_light(RandoTint *t, uint32_t light)
++{
++    t->on = 0;
++    if (!rando_mem32(RANDO_DEVICE_PTR)) return;
++    t->light = rando_light_color(RANDO_LIGHT0_DIFF);
++    t->ambient = rando_mem32(RANDO_RS_AMBIENT);
++    rando_device_call(sub_0014FBB0, 0x0014FBB0u, light);
++    rando_device_call(sub_0014FDB0, 0x0014FDB0u, RANDO_GREEN_AMB);
++    t->on = 1;
++}
++static void rando_tint_on(RandoTint *t) { rando_tint_on_light(t, RANDO_GREEN_LIGHT); }
++static void rando_tint_off(RandoTint *t)
++{
++    if (!t->on) return;
++    rando_device_call(sub_0014FBB0, 0x0014FBB0u, t->light);
++    rando_device_call(sub_0014FDB0, 0x0014FDB0u, t->ambient);
++    t->on = 0;
++}
++
++/* sub_0003F9E0(pass): a graffiti spot's draw (ecx = the spot object: +0x48 its
++ * stage code, +0x5C its slot); pass 6 draws the spot's graffiti and, while a
++ * part is unsprayed, its spinning arrows. */
++extern void sub_0003F9E0_gen(void);
++void sub_0003F9E0(void)
++{
++    uint32_t spot = g_ecx;
++    { static int dbg = -1, nd; if (dbg < 0) dbg = getenv("JSRF_SPOT_DEBUG") != NULL;   /* test only */
++      if (dbg && GARG(1) == 6 && spot >= 0x10000u && nd < 40) { nd++;
++          fprintf(stderr, "[SPOTDBG] draw pass 6: spot %08X stage %08X slot %u hinted %d/%d\n", spot,
++                  rando_mem32(spot + 0x48), rando_mem32(spot + 0x5C), rando_spots_hinted(),
++                  rando_spot_hinted(rando_mem32(spot + 0x48), rando_mem32(spot + 0x5C))); } }
++    int green = GARG(1) == 6 && spot >= 0x10000u && rando_spots_hinted()
++                && rando_spot_hinted(rando_mem32(spot + 0x48), rando_mem32(spot + 0x5C));
++    if (!green) { sub_0003F9E0_gen(); return; }
++    { static uint32_t logged[16]; static int nlog; int k;   /* the log says once per spot that it went green */
++      uint32_t key = rando_mem32(spot + 0x48) << 8 | (rando_mem32(spot + 0x5C) & 0xFFu);
++      for (k = 0; k < nlog && logged[k] != key; k++) {}
++      if (k == nlog && nlog < 16) {
++          logged[nlog++] = key;
++          uint32_t rec = rando_mem32(spot + 0x54);
++          float p[3] = { 0, 0, 0 };
++          if (rec >= 0x10000u) memcpy(p, (uint8_t *)g_xbox_mem_offset + rec + 0x90, sizeof p);
++          fprintf(stderr, "[RANDO] hinted tag spot (stage %05X, slot %u, at %.1f %.1f %.1f): its marker drawn green\n",
++                  rando_mem32(spot + 0x48), rando_mem32(spot + 0x5C), p[0], p[1], p[2]);
++          if (getenv("JSRF_SPOT_DEBUG")) {   /* test only: the arrow model of each spot size and its type */
++              int k;
++              fprintf(stderr, "[SPOTDBG] spot size %u; arrow models (type):", rando_mem32(rando_mem32(spot + 0x8C) + 8));
++              for (k = 0; k < 5; k++) {
++                  uint32_t mdl = rando_mem32(spot + 0x64 + 4u * (uint32_t)k);
++                  fprintf(stderr, " %08X (%u)", mdl, mdl >= 0x10000u ? rando_mem32(mdl + 0x10) : 0xFFFFFFFFu);
++              }
++              fprintf(stderr, "\n");
++          }
++      } }
++    { uint32_t sz = rando_mem32(rando_mem32(spot + 0x8C) + 8);
++      s_rando_arrow_mdl = sz < 5 ? rando_mem32(spot + sz * 4 + 0x64) : 0; }
++    s_rando_arrow_window = 1;
++    sub_0003F9E0_gen();
++    s_rando_arrow_window = 0;
++}
++
++/* sub_00047690: a model's draw (ecx = the model; its type's draw from the table
++ * at 0x1F97B4). Inside a hinted spot's pass-6 draw, the spot's arrow model is
++ * the one whose material colour comes back green; on the pause map, a hinted
++ * soul's or character's dot is drawn under a green light. */
++extern void sub_00047690_gen(void);
++void sub_00047690(void)
++{
++    if (s_rando_seq_on) {   /* the pause map: a soul's or a character's dot, hinted ones green */
++        uint32_t ra = GARG(0); int q;
++        for (q = 0; q < 3; q++)
++            if (s_rando_seq[q].ra == ra) {
++                RandoDotSeq *d = &s_rando_seq[q];
++                int k = d->at++;
++                if (k < d->n && d->hint[k]) {
++                    RandoTint t;
++                    rando_tint_on_light(&t, d->light);
++                    sub_00047690_gen();
++                    rando_tint_off(&t);
++                    return;
++                }
++                break;
++            }
++    }
++    if (s_soul_cur) {
++        uint32_t c = g_ecx == MEM32(s_soul_cur + 0x8C) ? s_soul_tint[0] : g_ecx == MEM32(s_soul_cur + 0x90) ? s_soul_tint[1] : 0;
++        if (c) { s_soul_tint_now = c; sub_00047690_gen(); s_soul_tint_now = 0; return; }
++    }
++    if (!s_rando_arrow_window || g_ecx != s_rando_arrow_mdl || !s_rando_arrow_mdl) { sub_00047690_gen(); return; }
++    s_rando_arrow_draw = 1;
++    sub_00047690_gen();
++    s_rando_arrow_draw = 0;
++}
++
++/* sub_00150D90(device, id, kind, out): device vt+0x1BC, a mesh's record read
++ * back; kind 0x20 gives its material: out[0] the colour as D3DCOLOR (ARGB). */
++#define RANDO_GREEN_ARGB 0x0000FF00u
++extern void sub_00150D90_gen(void);
++void sub_00150D90(void)
++{
++    uint32_t kind = GARG(3), out = GARG(4);
++    sub_00150D90_gen();
++    if (s_soul_tint_now && kind == 0x20u && out >= 0x10000u) {
++        uint32_t *c = (uint32_t *)((uint8_t *)g_xbox_mem_offset + out);
++        static int logged;
++        if (logged++ < 2) fprintf(stderr, "[RANDO] a soul's glow: colour %08X -> %06X\n", *c, s_soul_tint_now);
++        *c = (*c & 0xFF000000u) | (s_soul_tint_now & 0xFFFFFFu);
++        return;
++    }
++    if (s_rando_arrow_draw && kind == 0x20u && out >= 0x10000u) {
++        uint32_t *c = (uint32_t *)((uint8_t *)g_xbox_mem_offset + out);
++        static int logged;
++        if (!logged++) fprintf(stderr, "[RANDO] a hinted tag spot's marker: colour %08X -> %08X\n",
++                               *c, (*c & 0xFF000000u) | RANDO_GREEN_ARGB);
++        *c = (*c & 0xFF000000u) | RANDO_GREEN_ARGB;
++    }
++}
++
++/* The pause map's tag dots. Two map screens draw them, each with one shared dot
++ * model at every spot in the graffiti manager's list (sub_0003E750 on 0x2314B0,
++ * next +0x10C) whose +0xA0 is set and some part is unsprayed: sub_00111900
++ * (ecx = one map object, from sub_00112470) and sub_00113D00 (ecx = the other,
++ * from sub_00114A80; it also skips a spot with +0xC4 set) -- the second is the
++ * one the pause menu shows in an area. With hinted spots the drawer runs twice:
++ * once with the hinted spots' +0xA0 cleared (the usual dots), then under the
++ * green light with every other spot's +0xA0 cleared (the hinted dots, drawn
++ * last); every +0xA0 is put back at once. The dots are 3D, so in a row of
++ * overlapping tag dots a hinted one could still be hidden by the depth test
++ * (seen: Dogenzaka Hill's Tag 65 in the row near Shibuya Terminal): for that
++ * draw the hinted spots' positions (record +0x94, height) are lifted and the
++ * dot scale (map +0xA4) grown, then both put back. */
++#define RANDO_DOT_LIFT 40.0f    /* world units: a hinted dot is drawn this much higher, so a row of dots can't hide it */
++#define RANDO_DOT_GROW 1.3f     /* and this much bigger (sub_00113D00's map: its dot scale at +0xA4, for that draw only) */
++static void rando_map_dots(void (*gen)(void), const char *which, uint32_t scale_at)
++{
++    static uint32_t spots[512], was[512];
++    static float lift_was[512];
++    static uint8_t lifted[512];
++    uint32_t map = g_ecx, ra = GARG(0), d, sv_ecx;
++    int n = 0, i, guard = 0, any = 0;
++    RandoTint t;
++    { static int dbg = -1, nd; if (dbg < 0) dbg = getenv("JSRF_SPOT_DEBUG") != NULL;   /* test only */
++      if (dbg && nd++ < 2) {
++          int c = 0;
++          fprintf(stderr, "[SPOTDBG] %s map %08X, hinted %d\n", which, map, rando_spots_hinted());
++          for (d = rando_mem32(0x2314B0u + 0x808u); d >= 0x10000u && c < 200; d = rando_mem32(d + 0x10Cu), c++)
++              { uint32_t r = rando_mem32(d); float p[3] = { 0, 0, 0 };
++                if (r >= 0x10000u) memcpy(p, (uint8_t *)g_xbox_mem_offset + r + 0x90, sizeof p);
++                fprintf(stderr, "[SPOTDBG]   %08X a0 %u c4 %u stage %08X slot %u hinted %d at %.1f %.1f %.1f\n", d,
++                        rando_mem32(d + 0xA0u), rando_mem32(d + 0xC4u),
++                        rando_mem32(d + 0xB8u), rando_mem32(d + 0xBCu),
++                        rando_spot_hinted(rando_mem32(d + 0xB8u), rando_mem32(d + 0xBCu)), p[0], p[1], p[2]); }
++          fprintf(stderr, "[SPOTDBG]   %d in the list\n", c);
++      } }
++    if (!rando_spots_hinted()) { gen(); return; }
++    for (d = rando_mem32(0x2314B0u + 0x808u); d >= 0x10000u && guard++ < 4096 && n < 512; d = rando_mem32(d + 0x10Cu)) {
++        spots[n] = d;
++        was[n] = rando_mem32(d + 0xA0u);
++        if (was[n] && rando_spot_hinted(rando_mem32(d + 0xB8u), rando_mem32(d + 0xBCu))) any = 1;
++        n++;
++    }
++    if (!any) { gen(); return; }
++    { static int logged;
++      if (!logged++) fprintf(stderr, "[RANDO] pause map (%s): hinted tag spots' dots drawn green (light %08X)\n",
++                             which, rando_light_color(RANDO_LIGHT0_DIFF)); }
++#define RANDO_SET_A0(k, v) (*(uint32_t *)((uint8_t *)g_xbox_mem_offset + spots[k] + 0xA0u) = (v))
++    for (i = 0; i < n; i++)          /* the usual dots */
++        if (was[i] && rando_spot_hinted(rando_mem32(spots[i] + 0xB8u), rando_mem32(spots[i] + 0xBCu))) RANDO_SET_A0(i, 0);
++    sv_ecx = g_ecx; g_ecx = map;
++    guest_call_cdecl(gen, ra, 0, NULL);
++    g_ecx = sv_ecx;
++    for (i = 0; i < n; i++) {        /* the hinted ones, green, a little bigger and lifted so they sit on top */
++        int h = was[i] && rando_spot_hinted(rando_mem32(spots[i] + 0xB8u), rando_mem32(spots[i] + 0xBCu));
++        RANDO_SET_A0(i, h ? was[i] : 0);
++        lifted[i] = 0;
++        if (h && rando_mem32(spots[i]) >= 0x10000u) {
++            float *y = (float *)((uint8_t *)g_xbox_mem_offset + rando_mem32(spots[i]) + 0x94u);
++            lift_was[i] = *y; *y += RANDO_DOT_LIFT; lifted[i] = 1;
++        }
++    }
++    { float *sc = scale_at ? (float *)((uint8_t *)g_xbox_mem_offset + map + scale_at) : NULL;
++      float sc_was = sc ? *sc : 0.0f;
++      if (sc) *sc = sc_was * RANDO_DOT_GROW;
++      rando_tint_on(&t);
++      g_ecx = map;
++      gen();                           /* the real call: returns to the caller's frame */
++      rando_tint_off(&t);
++      if (sc) *sc = sc_was; }
++    for (i = 0; i < n; i++) {
++        RANDO_SET_A0(i, was[i]);
++        if (lifted[i]) *(float *)((uint8_t *)g_xbox_mem_offset + rando_mem32(spots[i]) + 0x94u) = lift_was[i];
++    }
++#undef RANDO_SET_A0
++}
++extern void sub_00111900_gen(void);
++void sub_00111900(void) { rando_map_dots(sub_00111900_gen, "111900", 0); }   /* its +0xA4 is a model */
++/* sub_00114A80: the pause map in an area (ecx = the map). After the tag dots (sub_00113D00) it draws, with the same
++ * white light:
++ *   sub_00113E00: one blue dot (model map +0xC4) per entry of the event-scene registry (sub_000149D0 on 0x20C750:
++ *     +0 the entries, 0x48 bytes each, +4 their count): a character waiting to be talked to, entry +0 the character's
++ *     number (4 for Rhyth on Rokkaku-dai Heights), +0x38 its position; its draw returns to 0x113E70.
++ *   sub_00113E90: one red dot (map +0xBC) per soul in the soul list (sub_00043700 on 0x1F9138, next +0x38; +0 the
++ *     position, +0xC the soul bit) that sub_00039EF0(0x1EFFB0, bit) says is there to pick up; returns to 0x113F10.
++ *   then, itself, one blue dot (map +0xC4) per entry of the level's character list (sub_000128C0(0x1167): +0x448 the
++ *     count, the entries at +0x1C8, 0x14 bytes: +0 a character number or -1, +4 the position) that is not the player's
++ *     own character (sub_000127E0(0xD)); returns to 0x114E02. A character waiting to be talked to is in this list
++ *     too, as -1, at the same place as its event scene, and it is drawn on top.
++ * So before the map is drawn the three sequences are worked out from the same lists, and a hinted soul (its soul bit's
++ * place, rando_soul_hinted) or a hinted character (its "Joins" place, rando_char_hinted; in the character list, also
++ * the -1 entry at a hinted event scene's place) is drawn under a green light: four times as strong for a red soul,
++ * plain for a cyan character dot. Seen in test runs: Dogenzaka Hill's souls are bits 4, 33, 60; Rokkaku-dai Heights
++ * has Rhyth's event scene and a -1 character at (765, 199, 577.5). */
++#define RANDO_SOUL_LIGHT 0x0400FF00u
++#define RANDO_CHAR_LIGHT 0x0000FF00u
++extern void sub_000128C0(void);
++extern void sub_000127E0(void);
++extern void sub_000149D0(void);
++extern void sub_00043700(void);
++extern void sub_00039EF0(void);
++static uint32_t rando_guest_thiscall(void (*fn)(void), uint32_t va, uint32_t self, int nargs, const uint32_t *args)
++{
++    uint32_t sv = g_ecx, r;
++    g_ecx = self;
++    r = guest_call_cdecl(fn, va, nargs, args);
++    g_ecx = sv;
++    return r;
++}
++static void rando_map_seqs(uint32_t map, int dbg)
++{
++    uint32_t a[1], r, e, k, n, gm = rando_mem32(0x22FCE0u);
++    float scene_pos[16][3];
++    int nscene = 0;
++    memset(s_rando_seq, 0, sizeof s_rando_seq);
++    s_rando_seq[0].ra = 0x00113E70u; s_rando_seq[0].light = RANDO_CHAR_LIGHT;
++    s_rando_seq[1].ra = 0x00113F10u; s_rando_seq[1].light = RANDO_SOUL_LIGHT;
++    s_rando_seq[2].ra = 0x00114E02u; s_rando_seq[2].light = RANDO_CHAR_LIGHT;
++    /* event scenes: characters waiting to be talked to */
++    r = rando_guest_thiscall(sub_000149D0, 0x000149D0u, 0x20C750u, 0, NULL);
++    if (r >= 0x10000u && rando_mem32(map + 0xC4)) {
++        n = rando_mem32(r + 4);
++        for (k = 0; k < n && k < 128; k++) {
++            uint32_t q = rando_mem32(r) + 0x48 * k, chr = rando_mem32(q);
++            int h = rando_char_hinted(chr);
++            s_rando_seq[0].hint[s_rando_seq[0].n++] = (uint8_t)h;
++            if (h && nscene < 16) { memcpy(scene_pos[nscene], (uint8_t *)g_xbox_mem_offset + q + 0x38, 12); nscene++; }
++            if (dbg) fprintf(stderr, "[SPOTDBG] map event scene %u: character %u%s\n", k, chr, h ? " (hinted)" : "");
++        }
++    }
++    /* souls */
++    e = rando_guest_thiscall(sub_00043700, 0x00043700u, 0x1F9138u, 0, NULL);
++    for (k = 0; e >= 0x10000u && k < 256 && rando_mem32(map + 0xBC); e = rando_mem32(e + 0x38), k++) {
++        uint32_t bit = rando_mem32(e + 0xC);
++        a[0] = bit;
++        if (!rando_guest_thiscall(sub_00039EF0, 0x00039EF0u, 0x1EFFB0u, 1, a)) continue;
++        if (s_rando_seq[1].n < 128) s_rando_seq[1].hint[s_rando_seq[1].n++] = (uint8_t)rando_soul_hinted(bit);
++        if (dbg) fprintf(stderr, "[SPOTDBG] map soul: bit %u%s\n", bit, rando_soul_hinted(bit) ? " (hinted)" : "");
++    }
++    /* the level's character list */
++    a[0] = 0x1167;
++    r = gm >= 0x10000u ? rando_guest_thiscall(sub_000128C0, 0x000128C0u, gm, 1, a) : 0;
++    if (r >= 0x10000u && rando_mem32(map + 0xC4)) {
++        uint32_t own;
++        a[0] = 0xD;
++        own = rando_guest_thiscall(sub_000127E0, 0x000127E0u, gm, 1, a);
++        n = rando_mem32(r + 0x448);
++        for (k = 0; k < n && k < 128; k++) {
++            uint32_t q = r + 0x1C8 + 0x14 * k, chr = rando_mem32(q);
++            float p[3]; int h, i;
++            if (chr == own) continue;
++            memcpy(p, (uint8_t *)g_xbox_mem_offset + q + 4, sizeof p);
++            h = rando_char_hinted(chr);
++            for (i = 0; i < nscene && !h; i++)
++                if (fabsf(p[0] - scene_pos[i][0]) < 1.0f && fabsf(p[1] - scene_pos[i][1]) < 1.0f
++                    && fabsf(p[2] - scene_pos[i][2]) < 1.0f) h = 1;
++            s_rando_seq[2].hint[s_rando_seq[2].n++] = (uint8_t)h;
++            if (dbg) fprintf(stderr, "[SPOTDBG] map character %d at %.1f %.1f %.1f%s\n", (int)chr, p[0], p[1], p[2],
++                             h ? " (hinted)" : "");
++        }
++    }
++}
++extern void sub_00114A80_gen(void);
++void sub_00114A80(void)
++{
++    static int dbg = -1;
++    if (dbg < 0) dbg = getenv("JSRF_SPOT_DEBUG") != NULL;   /* test only: the lists, once */
++    if (!rando_map_hinted() && dbg != 1) { sub_00114A80_gen(); return; }
++    rando_map_seqs(g_ecx, dbg == 1);
++    if (dbg == 1) dbg = 2;
++    { static int logged; int q, any = 0;
++      for (q = 0; q < 3; q++) for (int k = 0; k < s_rando_seq[q].n; k++) any += s_rando_seq[q].hint[k];
++      if (any && !logged++) fprintf(stderr, "[RANDO] pause map: %d hinted soul and character dots drawn green\n", any); }
++    s_rando_seq_on = 1;
++    sub_00114A80_gen();
++    s_rando_seq_on = 0;
++}
++extern void sub_00113D00_gen(void);
++void sub_00113D00(void) { rando_map_dots(sub_00113D00_gen, "113D00", 0xA4u); }
+diff --git a/src/input/xinput_device.c b/src/input/xinput_device.c
+index 31d94e9..1391d3c 100644
+--- a/src/input/xinput_device.c
++++ b/src/input/xinput_device.c
+@@ -591,6 +591,17 @@ DWORD xbox_InputGetState(DWORD dwPort, XBOX_INPUT_STATE *pState)
+     if (!g_controller_connected[dwPort])
+         fprintf(stderr, "[PAD] controller %u connected\n", (unsigned)dwPort);
+     g_controller_connected[dwPort] = TRUE;
++    /* Archipelago fork: a trap item may change what the game sees (port/rando/rando_traps.c; weak: not linked
++     * without the Archipelago client). */
++    {
++        extern void rando_input_filter(unsigned port, unsigned short *buttons, unsigned char *analog, short *axes)
++            __attribute__((weak));
++        if (rando_input_filter) {
++            unsigned short b = (unsigned short)out;
++            rando_input_filter((unsigned)dwPort, &b, analog, axes);
++            out = b;
++        }
++    }
+     pState->dwPacketNumber = ++g_packet[dwPort];
+     pState->Gamepad.wButtons = out;
+     pState->Gamepad.bAnalogButtons[XBOX_BUTTON_A]        = analog[0];
+diff --git a/src/kernel/kernel_bridge.c b/src/kernel/kernel_bridge.c
+index eb4a23e..bb8e31e 100644
+--- a/src/kernel/kernel_bridge.c
++++ b/src/kernel/kernel_bridge.c
+@@ -643,6 +643,8 @@ static void bridge_NtClose(void)
+ {
+     uint32_t raw_handle = STACK_ARG(0);
+ 
++    { extern void rando_file_close(uint32_t) __attribute__((weak));   /* Archipelago fork */
++      if (rando_file_close) rando_file_close(raw_handle); }
+     if (KERNEL_LOG_ON()) {
+         fprintf(stderr, "  [KERNEL] NtClose: handle=0x%08X\n", raw_handle);
+         fflush(stderr);
+@@ -3452,6 +3454,9 @@ static NTSTATUS bridge_create_file_impl(
+     if (NT_SUCCESS(st)) {
+         bridge_write_handle(handle_va, h);
+         bridge_write_iostatus(iostatus_va, ios.Status, (uint32_t)ios.Information);
++        /* Archipelago fork (port/rando/rando_talk.c): which files are open */
++        { extern void rando_file_open(uint32_t, const char *, uint32_t) __attribute__((weak));
++          if (rando_file_open && handle_va) rando_file_open(BRIDGE_MEM32(handle_va), name.Buffer, name.Length); }
+     } else {
+         bridge_write_iostatus(iostatus_va, st, 0);
+     }
+@@ -3905,6 +3910,11 @@ static void bridge_NtReadFile(void)
+     }
+     g_eax = (uint32_t)xbox_NtReadFile(handle, NULL, NULL, NULL, &ios,
+                 XBOX_TO_NATIVE(buffer_va), length, poff);
++    /* Archipelago fork (port/rando/rando_talk.c): a read it changes (Corn's words) */
++    { extern void rando_file_read(uint32_t, int64_t, void *, uint32_t) __attribute__((weak));
++      if (rando_file_read && NT_SUCCESS(ios.Status) && ios.Information)
++          rando_file_read(STACK_ARG(0), poff ? (int64_t)off.QuadPart : -1, XBOX_TO_NATIVE(buffer_va),
++                          (uint32_t)ios.Information); }
+ 
+     /* What a read actually delivered. A decoder that rejects its input cannot
+      * say whether the bytes were wrong or the read was, and the two look
+diff --git a/src/kernel/kernel_memory.c b/src/kernel/kernel_memory.c
+index f9f2c1c..685abe2 100644
+--- a/src/kernel/kernel_memory.c
++++ b/src/kernel/kernel_memory.c
+@@ -295,7 +295,14 @@ NTSTATUS __stdcall xbox_NtFreeVirtualMemory(
+      * of JSRF, each one a warning below. Do what the POSIX shim's VirtualFree
+      * does instead: take access away from the whole pages inside the range.
+      * Committing them again (NtAllocateVirtualMemory with MEM_COMMIT, or the
+-     * MEM_RELEASE of a heap block) already gives it back. */
++     * MEM_RELEASE of a heap block) already gives it back.
++     *
++     * JSRF Archipelago fork: read-only, not no-access. The game reads a little
++     * past what it has just freed: the character select's 8-byte copy loop
++     * (sub_001993A0) ran onto such a page while previews loaded one after
++     * another, and the read was a crash (a tester, 2026-12-23). On the Xbox
++     * those reads see the old bytes; here they do too now. A write to a freed
++     * page still faults, as before. Nothing is lost: the view stays mapped. */
+     if ((FreeType & MEM_DECOMMIT) && !(FreeType & MEM_RELEASE)) {
+         uintptr_t view = (uintptr_t)xbox_GetMemoryBase();
+         uintptr_t a = (uintptr_t)*BaseAddress;
+@@ -303,7 +310,7 @@ NTSTATUS __stdcall xbox_NtFreeVirtualMemory(
+             uintptr_t lo = (a + 0xFFF) & ~(uintptr_t)0xFFF;
+             uintptr_t hi = (a + size) & ~(uintptr_t)0xFFF;
+             DWORD old;
+-            if (hi > lo && !VirtualProtect((void *)lo, hi - lo, PAGE_NOACCESS, &old)) {
++            if (hi > lo && !VirtualProtect((void *)lo, hi - lo, PAGE_READONLY, &old)) {
+                 xbox_log(XBOX_LOG_WARN, XBOX_LOG_MEM,
+                     "NtFreeVirtualMemory: decommit of %p (%u bytes) in the guest view failed: err=%u",
+                     *BaseAddress, (ULONG)size, GetLastError());
+diff --git a/src/nv2a_gl/nv2a_gl.c b/src/nv2a_gl/nv2a_gl.c
+index 716600c..0b8ddf1 100644
+--- a/src/nv2a_gl/nv2a_gl.c
++++ b/src/nv2a_gl/nv2a_gl.c
+@@ -1841,6 +1841,18 @@ enum { MENU_RES1 = 101, MENU_FULL = 111, MENU_PIC1 = 112, MENU_SMAA = 120, MENU_
+        MENU_RCAM = 130, MENU_RCAMT = 131, MENU_PHOTO = 132, MENU_VIB = 133, MENU_MAPS = 139, MENU_MAP0 = 140 };
+ static HWND  g_menu_hwnd;
+ static HMENU g_menu_bar, g_menu_video, g_menu_res, g_menu_aa, g_menu_pic, g_menu_controls;
++#define MENU_AP_CONNECT    170   /* Archipelago fork: Archipelago > Connect... */
++#define MENU_AP_DISCONNECT 171
++#define MENU_AP_USE_SAVE   172   /* tie the loaded save to the seed although it has older progress */
++#define MENU_AP_TRACKER    173   /* the tracker window (also F4) */
++#define MENU_AP_GRAFFITI   174   /* the Custom Graffiti window */
++#define MENU_AP_OFFLINE    175   /* Play Offline: a seed made in the game */
++void rando_ap_dialog(void *hwnd);      /* port/rando/rando_win_ui.c */
++extern void rando_tracker_open(void *hwnd) __attribute__((weak));     /* port/rando/rando_tracker_win.c (with APCpp) */
++extern void rando_tracker_toggle(void *hwnd) __attribute__((weak));
++extern void rando_graffiti_window(void *hwnd) __attribute__((weak));  /* port/rando/rando_graffiti_win.c (with APCpp) */
++extern void rando_offline_dialog(void *hwnd) __attribute__((weak));   /* port/rando/rando_offline_win.c (with APCpp) */
++void rando_ap_request(int what);       /* port/rando/rando.c (2 = disconnect, 3 = use this save) */
+ 
+ static void sdl_menu_update(void)
+ {
+@@ -1942,6 +1954,19 @@ static void sdl_menu_init(void)
+             AppendMenuW(g_menu_bar, MF_POPUP, (UINT_PTR)maps, L"&Maps");
+         }
+     }
++    {   /* Archipelago fork: the connection to an Archipelago server. */
++        HMENU ap = CreatePopupMenu();
++        if (ap) {
++            AppendMenuW(ap, MF_STRING, MENU_AP_CONNECT, L"&Connect...");
++            AppendMenuW(ap, MF_STRING, MENU_AP_DISCONNECT, L"&Disconnect");
++            if (rando_offline_dialog) AppendMenuW(ap, MF_STRING, MENU_AP_OFFLINE, L"Play &Offline...");
++            if (rando_tracker_open) AppendMenuW(ap, MF_STRING, MENU_AP_TRACKER, L"&Tracker...\tF4");
++            if (rando_graffiti_window) AppendMenuW(ap, MF_STRING, MENU_AP_GRAFFITI, L"Custom &Graffiti...");
++            AppendMenuW(ap, MF_SEPARATOR, 0, NULL);
++            AppendMenuW(ap, MF_STRING, MENU_AP_USE_SAVE, L"&Use This Save");
++            AppendMenuW(g_menu_bar, MF_POPUP, (UINT_PTR)ap, L"&Archipelago");
++        }
++    }
+     SDL_EventState(SDL_SYSWMEVENT, SDL_ENABLE);
+     sdl_menu_update();
+     sdl_menu_show(!(SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN_DESKTOP));
+@@ -1990,6 +2015,19 @@ static void sdl_menu_command(unsigned id)
+         nv_window_request_map(-1);
+     } else if (id >= MENU_MAP0 && id < MENU_MAP0 + (unsigned)JSRF_MAP_COUNT) {
+         nv_window_request_map(k_jsrf_maps[id - MENU_MAP0].mission);
++    } else if (id == MENU_AP_CONNECT) {        /* Archipelago fork */
++        rando_ap_dialog(g_menu_hwnd);
++        sdl_keys_release();
++    } else if (id == MENU_AP_DISCONNECT) {
++        rando_ap_request(2);
++    } else if (id == MENU_AP_USE_SAVE) {
++        rando_ap_request(3);
++    } else if (id == MENU_AP_TRACKER) {
++        if (rando_tracker_open) rando_tracker_open(g_menu_hwnd);
++    } else if (id == MENU_AP_GRAFFITI) {
++        if (rando_graffiti_window) rando_graffiti_window(g_menu_hwnd);
++    } else if (id == MENU_AP_OFFLINE) {
++        if (rando_offline_dialog) rando_offline_dialog(g_menu_hwnd);
+     } else if (id == MENU_RCAM || id == MENU_RCAMT) {
+         /* The one that is on, chosen again, turns it off. */
+         int want = id == MENU_RCAMT ? 2 : 1;
+@@ -2006,6 +2044,8 @@ static void sdl_menu_command(unsigned id)
+  * blending: the panel is opaque, dark, with the title in the HUD's green. */
+ static const struct { char c; unsigned char rows[7]; } k_help_font[] = {
+     { ' ', { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 } },
++    { '\'', { 0x04, 0x04, 0x08, 0x00, 0x00, 0x00, 0x00 } },   /* Archipelago fork: item names */
++    { '!', { 0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04 } },    /* Archipelago fork */
+     { '(', { 0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02 } },
+     { ')', { 0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08 } },
+     { ',', { 0x00, 0x00, 0x00, 0x00, 0x0C, 0x04, 0x08 } },
+@@ -2145,6 +2185,391 @@ static void help_panel_draw(HelpPanel *hp, int ww, int wh)
+                       GL_COLOR_BUFFER_BIT, GL_NEAREST);
+ }
+ 
++/* ---- Archipelago fork: item notices --------------------------------------
++ * nv_window_notice() queues a line of text (any thread; port/rando). Up to
++ * three lines are shown at once in the window's bottom-left corner, newest at
++ * the bottom, each for four seconds, as the old client showed them: JSRF's own
++ * lettering (port/rando/rando_font.c, from the player's Media\Font\jetfont.dat),
++ * white on a see-through black box per line, a line 3.2% of the window's
++ * height. Without that font: photo mode's 5x7 font (capitals, digits and a
++ * little punctuation) on an opaque box. Drawn into the window just before the
++ * swap, so they show in full screen too. */
++#define NOTICE_LINES 3          /* on screen at once */
++#define NOTICE_MS    4000       /* how long each stays */
++#define NOTICE_GAP   300        /* at least this long between two appearing */
++#define NOTICE_WAIT  16         /* lines waiting; the oldest are dropped beyond this */
++#define NOTICE_CHARS 128        /* bytes of UTF-8 */
++/* Colour marks in a notice's text (port/rando/rando.h, RANDO_COLOR_*): bytes 1-6 pick one of these for what follows,
++ * 0x0F goes back to white. The Text Client's colours: progression plum, useful slate blue, filler cyan, trap salmon,
++ * then (unused yet) another player yellow and your own slot magenta. */
++static const uint8_t k_notice_rgb[7][3] = {
++    { 255, 255, 255 }, { 0xAF, 0x99, 0xEF }, { 0x6D, 0x8B, 0xE8 }, { 0x00, 0xEE, 0xEE }, { 0xFA, 0x80, 0x72 },
++    { 0xFA, 0xFA, 0xD2 }, { 0xEE, 0x00, 0xEE },
++};
++static SDL_SpinLock g_notice_lock;
++static char g_notice_wait[NOTICE_WAIT][NOTICE_CHARS];
++static int g_notice_waiting;
++void nv_window_notice(const char *text);
++void nv_window_notice(const char *text)
++{
++    if (!text || !text[0]) return;
++    SDL_AtomicLock(&g_notice_lock);
++    if (g_notice_waiting == NOTICE_WAIT) {
++        memmove(g_notice_wait[0], g_notice_wait[1], sizeof g_notice_wait - sizeof g_notice_wait[0]);
++        g_notice_waiting--;
++    }
++    snprintf(g_notice_wait[g_notice_waiting++], NOTICE_CHARS, "%s", text);
++    SDL_AtomicUnlock(&g_notice_lock);
++    {
++        char plain[NOTICE_CHARS];
++        size_t i, n = 0;
++        for (i = 0; text[i] && n < sizeof plain - 1; i++)
++            if ((unsigned char)text[i] >= 0x20 || text[i] == '\t') plain[n++] = text[i];   /* without the colour marks */
++        plain[n] = 0;
++        fprintf(stderr, "[NOTICE] %s\n", plain);
++    }
++}
++/* The render thread's side: the lines on screen and when each leaves. */
++static struct { char text[NOTICE_CHARS]; uint32_t until; } g_notice_shown[NOTICE_LINES];
++static int g_notice_count, g_notice_serial;
++static uint32_t g_notice_next;
++static void notice_tick(void)
++{
++    uint32_t now = SDL_GetTicks();
++    int i = 0, changed = 0;
++    while (i < g_notice_count) {
++        if ((int32_t)(now - g_notice_shown[i].until) >= 0) {
++            memmove(&g_notice_shown[i], &g_notice_shown[i + 1],
++                    (size_t)(g_notice_count - i - 1) * sizeof g_notice_shown[0]);
++            g_notice_count--;
++            changed = 1;
++        } else i++;
++    }
++    if (g_notice_count < NOTICE_LINES && (int32_t)(now - g_notice_next) >= 0) {
++        SDL_AtomicLock(&g_notice_lock);
++        if (g_notice_waiting) {
++            memcpy(g_notice_shown[g_notice_count].text, g_notice_wait[0], NOTICE_CHARS);
++            memmove(g_notice_wait[0], g_notice_wait[1], (size_t)(g_notice_waiting - 1) * NOTICE_CHARS);
++            g_notice_waiting--;
++            g_notice_shown[g_notice_count++].until = now + NOTICE_MS;
++            g_notice_next = now + NOTICE_GAP;
++            changed = 1;
++        }
++        SDL_AtomicUnlock(&g_notice_lock);
++    }
++    if (changed) g_notice_serial++;
++}
++/* The 5x7 fallback. With the window's framebuffer bound for drawing (ww x wh), like the help panel. */
++static void notice_panel_draw_small(HelpPanel *np, int ww, int wh)
++{
++    int s, x0, y0;
++    if (g_notice_serial != np->serial) {
++        int cols = 0, i, row, w, h, len;
++        uint8_t *px;
++        np->serial = g_notice_serial;
++        np->has = g_notice_count > 0;
++        if (!np->has) return;
++        for (i = 0; i < g_notice_count; i++) {
++            const char *p;
++            for (len = 0, p = g_notice_shown[i].text; *p; p++) len += (unsigned char)*p >= 0x20;   /* not the marks */
++            if (len > cols) cols = len;
++        }
++        w = cols * 6 + 9; h = g_notice_count * 10 + 7;     /* 6x10 cells, a 4-pixel margin */
++        px = (uint8_t *)calloc((size_t)w * h, 4);
++        if (!px) { np->has = 0; return; }
++        for (i = 0; i < w * h; i++) { px[4 * i] = 16; px[4 * i + 1] = 16; px[4 * i + 2] = 20; px[4 * i + 3] = 255; }
++        for (row = 0; row < g_notice_count; row++) {
++            const char *p = g_notice_shown[row].text;
++            int col = 0, colour = 0;
++            for (len = 0; p[len]; len++) {
++                unsigned char b = (unsigned char)p[len];
++                char c = (char)toupper(b);
++                const unsigned char *g;
++                int gx, gy;
++                if (b < 0x20) { colour = b == 0x0F ? 0 : b <= 6 ? b : colour; continue; }   /* a colour mark */
++                g = help_glyph(c == '&' ? '+' : c);
++                for (gy = 0; gy < 7; gy++)
++                    for (gx = 0; gx < 5; gx++) {
++                        int X = 4 + col * 6 + gx, Y = 4 + row * 10 + gy, o;
++                        if (!(g[gy] & (0x10 >> gx))) continue;
++                        o = 4 * ((h - 1 - Y) * w + X);    /* the texture's first row is the bottom */
++                        px[o] = (uint8_t)(k_notice_rgb[colour][0] * 235 / 255);
++                        px[o + 1] = (uint8_t)(k_notice_rgb[colour][1] * 235 / 255);
++                        px[o + 2] = (uint8_t)(k_notice_rgb[colour][2] * 235 / 255);
++                    }
++                col++;
++            }
++        }
++        if (!np->tex) { glGenTextures(1, &np->tex); glGenFramebuffers(1, &np->fbo); }
++        glBindTexture(GL_TEXTURE_2D, np->tex);
++        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
++        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
++        glBindTexture(GL_TEXTURE_2D, 0);
++        glBindFramebuffer(GL_READ_FRAMEBUFFER, np->fbo);
++        glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, np->tex, 0);
++        free(px);
++        np->w = w; np->h = h;
++    }
++    if (!np->has || ww <= 0 || wh <= 0) return;
++    s = wh / 300; if (s < 1) s = 1;
++    while (s > 1 && np->w * s > ww - 16) s--;
++    x0 = 8 * s; y0 = 8 * s;
++    if (g_help_text[0]) {                             /* photo mode's help is there: go above it */
++        int lines = 1;
++        const char *p;
++        for (p = g_help_text; *p; p++) lines += *p == '\n';
++        y0 += (lines * 10 + 7 + 4) * s;
++    }
++    glBindFramebuffer(GL_READ_FRAMEBUFFER, np->fbo);
++    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
++    glBlitFramebuffer(0, 0, np->w, np->h, x0, y0, x0 + np->w * s, y0 + np->h * s,
++                      GL_COLOR_BUFFER_BIT, GL_NEAREST);
++}
++
++/* JSRF's own lettering (port/rando/rando_font.c; weak: 0 without it) */
++extern int rando_font_line(const char *utf8, int line_px, int max_w, int *w, int *h, uint8_t **mask,
++                           uint8_t **colors) __attribute__((weak));
++#define NOTICE_LINE_SHARE 0.032f    /* a line of text, as a share of the window's height */
++#define NOTICE_BOX_ALPHA  170       /* the black box behind each line, 0-255 */
++#define NOTICE_MARGIN     0.04f     /* from the window's left and bottom edges, as a share of its height */
++typedef struct {
++    HelpPanel small;                /* the 5x7 fallback */
++    GLuint tex, prog, vao;
++    GLint u_rect;
++    int serial, ww, wh, w, h, has, gl_failed;
++} NoticePanel;
++#if defined(NV2A_GLES)
++#define NOTICE_GLSL "#version 300 es\nprecision mediump float;\n"
++#else
++#define NOTICE_GLSL "#version 330 core\n"
++#endif
++static const char k_notice_vs[] = NOTICE_GLSL
++    "uniform vec4 u_rect;\n"                            /* x0, y0, x1, y1 in clip space */
++    "out vec2 v_uv;\n"
++    "void main() {\n"
++    "    vec2 c = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));\n"
++    "    v_uv = vec2(c.x, 1.0 - c.y);\n"                /* the texture's first row is the top */
++    "    gl_Position = vec4(mix(u_rect.xy, u_rect.zw, c), 0.0, 1.0);\n"
++    "}\n";
++static const char k_notice_fs[] = NOTICE_GLSL
++    "uniform sampler2D u_tex;\n"
++    "in vec2 v_uv;\n"
++    "out vec4 o_color;\n"
++    "void main() { o_color = texture(u_tex, v_uv); }\n";   /* premultiplied */
++static GLuint notice_shader(GLenum stage, const char *src)
++{
++    GLuint sh = glCreateShader(stage);
++    GLint ok = 0;
++    glShaderSource(sh, 1, &src, NULL);
++    glCompileShader(sh);
++    glGetShaderiv(sh, GL_COMPILE_STATUS, &ok);
++    if (!ok) {
++        char log[1024]; GLsizei n = 0;
++        glGetShaderInfoLog(sh, sizeof log, &n, log);
++        fprintf(stderr, "  [GL] the notice shader failed to compile:\n%.*s\n", (int)n, log);
++        glDeleteShader(sh);
++        return 0;
++    }
++    return sh;
++}
++/* The program and the (empty) vertex array, once per GL context; 0 = use the 5x7 fallback. */
++static int notice_gl_ready(NoticePanel *np)
++{
++    GLuint vs, fs;
++    GLint ok = 0, prev = 0;
++    if (np->prog) return 1;
++    if (np->gl_failed) return 0;
++    np->gl_failed = 1;
++    vs = notice_shader(GL_VERTEX_SHADER, k_notice_vs);
++    fs = vs ? notice_shader(GL_FRAGMENT_SHADER, k_notice_fs) : 0;
++    if (!fs) { if (vs) glDeleteShader(vs); return 0; }
++    np->prog = glCreateProgram();
++    glAttachShader(np->prog, vs);
++    glAttachShader(np->prog, fs);
++    glLinkProgram(np->prog);
++    glDeleteShader(vs);
++    glDeleteShader(fs);
++    glGetProgramiv(np->prog, GL_LINK_STATUS, &ok);
++    if (!ok) {
++        fprintf(stderr, "  [GL] the notice shader failed to link\n");
++        glDeleteProgram(np->prog);
++        np->prog = 0;
++        return 0;
++    }
++    np->u_rect = glGetUniformLocation(np->prog, "u_rect");
++    glGetIntegerv(GL_CURRENT_PROGRAM, &prev);
++    glUseProgram(np->prog);
++    glUniform1i(glGetUniformLocation(np->prog, "u_tex"), 0);
++    glUseProgram((GLuint)prev);
++    glGenVertexArrays(1, &np->vao);
++    np->gl_failed = 0;
++    return 1;
++}
++/* The lines on screen as one premultiplied RGBA image (rows top to bottom), each on its own box, boxes left-aligned
++ * with a clear gap between them (jetfont.compose). 0 when the game's font can't be used. */
++static int notice_compose(int ww, int wh, uint8_t **out, int *ow, int *oh)
++{
++    uint8_t *mask[NOTICE_LINES] = { 0 }, *colors[NOTICE_LINES] = { 0 }, *px;
++    int mw[NOTICE_LINES], mh[NOTICE_LINES], n = g_notice_count, i, ok = 1;
++    int line_px = (int)(wh * NOTICE_LINE_SHARE), pad_x, pad_y, gap, margin, width = 0, height = 0, top, y;
++    static uint8_t lut[7][256][4];
++    static int lut_ready;
++    if (!rando_font_line || n <= 0) return 0;
++    if (line_px < 14) line_px = 14;
++    pad_x = line_px * 45 / 100; pad_y = line_px / 4; gap = line_px * 18 / 100;
++    if (gap < 2) gap = 2;
++    margin = (int)(wh * NOTICE_MARGIN);
++    for (i = 0; i < n && ok; i++) {
++        int room = ww - 2 * margin - 2 * pad_x;
++        ok = rando_font_line(g_notice_shown[i].text, line_px, room < 50 ? 50 : room, &mw[i], &mh[i], &mask[i], &colors[i]);
++        if (ok) {
++            if (mw[i] + 2 * pad_x > width) width = mw[i] + 2 * pad_x;
++            height += mh[i] + 2 * pad_y + (i ? gap : 0);
++        }
++    }
++    if (!ok || !(px = (uint8_t *)calloc((size_t)width * height, 4))) {
++        for (i = 0; i < n; i++) { free(mask[i]); free(colors[i]); }
++        return 0;
++    }
++    if (!lut_ready) {                                 /* text of each colour over the box, premultiplied */
++        int c, v;
++        for (c = 0; c < 7; c++)
++            for (v = 0; v < 256; v++) {
++                lut[c][v][0] = (uint8_t)(k_notice_rgb[c][0] * v / 255);
++                lut[c][v][1] = (uint8_t)(k_notice_rgb[c][1] * v / 255);
++                lut[c][v][2] = (uint8_t)(k_notice_rgb[c][2] * v / 255);
++                lut[c][v][3] = (uint8_t)(v + NOTICE_BOX_ALPHA * (255 - v) / 255);
++            }
++        lut_ready = 1;
++    }
++    top = 0;
++    for (i = 0; i < n; i++) {
++        int bw = mw[i] + 2 * pad_x, bh = mh[i] + 2 * pad_y, x;
++        for (y = 0; y < bh; y++) {
++            uint8_t *row = px + ((size_t)(top + y) * width) * 4;
++            int ty = y - pad_y;
++            for (x = 0; x < bw; x++) {
++                int tx = x - pad_x, in = ty >= 0 && ty < mh[i] && tx >= 0 && tx < mw[i];
++                int colour = in && colors[i] ? colors[i][ty * mw[i] + tx] : 0;
++                const uint8_t *c = lut[colour < 7 ? colour : 0][in ? mask[i][ty * mw[i] + tx] : 0];
++                memcpy(row + 4 * x, c, 4);
++            }
++        }
++        top += bh + gap;
++        free(mask[i]);
++        free(colors[i]);
++    }
++    *out = px; *ow = width; *oh = height;
++    return 1;
++}
++/* With the window's framebuffer bound for drawing (ww x wh), after the frame and photo mode's help. */
++static void notice_panel_draw(NoticePanel *np, int ww, int wh)
++{
++    GLint prog, vao, active, tex0, sampler0, pub, ua, url, usr, usp, bsrc, bdst, bsrca, bdsta, beq, beqa, vp[4];
++    GLboolean blend, depth, cull, stencil, a2c, discard;
++    int x0, y0;
++    notice_tick();
++    if (ww <= 0 || wh <= 0) return;
++    if (!notice_gl_ready(np)) { notice_panel_draw_small(&np->small, ww, wh); return; }
++    if (g_notice_serial != np->serial || ww != np->ww || wh != np->wh) {
++        uint8_t *px = NULL;
++        int w = 0, h = 0;
++        np->serial = g_notice_serial; np->ww = ww; np->wh = wh;
++        np->has = g_notice_count > 0 && notice_compose(ww, wh, &px, &w, &h);
++        if (np->has) {
++            glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
++            glActiveTexture(GL_TEXTURE0);
++            glGetIntegerv(GL_TEXTURE_BINDING_2D, &tex0);
++            glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &pub);
++            glGetIntegerv(GL_UNPACK_ALIGNMENT, &ua);
++            glGetIntegerv(GL_UNPACK_ROW_LENGTH, &url);
++            glGetIntegerv(GL_UNPACK_SKIP_ROWS, &usr);
++            glGetIntegerv(GL_UNPACK_SKIP_PIXELS, &usp);
++            glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
++            glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
++            glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
++            glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
++            glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
++            if (!np->tex) glGenTextures(1, &np->tex);
++            glBindTexture(GL_TEXTURE_2D, np->tex);
++            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
++            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
++            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
++            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
++            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
++            glBindTexture(GL_TEXTURE_2D, (GLuint)tex0);
++            glPixelStorei(GL_UNPACK_ALIGNMENT, ua);
++            glPixelStorei(GL_UNPACK_ROW_LENGTH, url);
++            glPixelStorei(GL_UNPACK_SKIP_ROWS, usr);
++            glPixelStorei(GL_UNPACK_SKIP_PIXELS, usp);
++            glBindBuffer(GL_PIXEL_UNPACK_BUFFER, (GLuint)pub);
++            glActiveTexture((GLenum)active);
++            np->w = w; np->h = h;
++        }
++        free(px);                                     /* (no game font: the 5x7 lines this time) */
++    }
++    if (!np->has) {
++        if (g_notice_count > 0) notice_panel_draw_small(&np->small, ww, wh);
++        return;
++    }
++    x0 = (int)(wh * NOTICE_MARGIN); y0 = x0;
++    if (g_help_text[0]) {                             /* photo mode's help is there: go above it */
++        int lines = 1, s = wh / 300;
++        const char *p;
++        if (s < 1) s = 1;
++        for (p = g_help_text; *p; p++) lines += *p == '\n';
++        y0 = 8 * s + (lines * 10 + 7 + 4) * s;
++    }
++    /* the state this changes, put back after */
++    glGetIntegerv(GL_CURRENT_PROGRAM, &prog);
++    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao);
++    glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
++    glActiveTexture(GL_TEXTURE0);
++    glGetIntegerv(GL_TEXTURE_BINDING_2D, &tex0);
++    glGetIntegerv(GL_SAMPLER_BINDING, &sampler0);
++    glGetIntegerv(GL_BLEND_SRC_RGB, &bsrc); glGetIntegerv(GL_BLEND_DST_RGB, &bdst);
++    glGetIntegerv(GL_BLEND_SRC_ALPHA, &bsrca); glGetIntegerv(GL_BLEND_DST_ALPHA, &bdsta);
++    glGetIntegerv(GL_BLEND_EQUATION_RGB, &beq); glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &beqa);
++    glGetIntegerv(GL_VIEWPORT, vp);
++    blend = glIsEnabled(GL_BLEND); depth = glIsEnabled(GL_DEPTH_TEST); cull = glIsEnabled(GL_CULL_FACE);
++    stencil = glIsEnabled(GL_STENCIL_TEST); a2c = glIsEnabled(GL_SAMPLE_ALPHA_TO_COVERAGE);
++    discard = glIsEnabled(GL_RASTERIZER_DISCARD);
++
++    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
++    glViewport(0, 0, ww, wh);
++    glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glDisable(GL_STENCIL_TEST);
++    glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE); glDisable(GL_RASTERIZER_DISCARD);
++    glEnable(GL_BLEND);
++    glBlendEquation(GL_FUNC_ADD);
++    glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
++    glUseProgram(np->prog);
++    glBindVertexArray(np->vao);
++    glBindSampler(0, 0);
++    glBindTexture(GL_TEXTURE_2D, np->tex);
++    glUniform4f(np->u_rect, 2.0f * x0 / ww - 1.0f, 2.0f * y0 / wh - 1.0f,
++                2.0f * (x0 + np->w) / ww - 1.0f, 2.0f * (y0 + np->h) / wh - 1.0f);
++    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
++
++    glBindTexture(GL_TEXTURE_2D, (GLuint)tex0);
++    glBindSampler(0, (GLuint)sampler0);
++    glActiveTexture((GLenum)active);
++    glBindVertexArray((GLuint)vao);
++    glUseProgram((GLuint)prog);
++    glBlendEquationSeparate((GLenum)beq, (GLenum)beqa);
++    glBlendFuncSeparate((GLenum)bsrc, (GLenum)bdst, (GLenum)bsrca, (GLenum)bdsta);
++    if (!blend) glDisable(GL_BLEND);
++    if (depth) glEnable(GL_DEPTH_TEST);
++    if (cull) glEnable(GL_CULL_FACE);
++    if (stencil) glEnable(GL_STENCIL_TEST);
++    if (a2c) glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
++    if (discard) glEnable(GL_RASTERIZER_DISCARD);
++    glViewport(vp[0], vp[1], vp[2], vp[3]);
++}
++
+ /* The frame, fitted into the window between black bars: a widened scene at
+  * 16:9 (the 640x480 surface holds a 16:9 view squeezed), anything else at its
+  * own shape. One blit; every piece of GL state the renderer caches is put
+@@ -2177,6 +2602,7 @@ static void sdl_present(GLuint src_fbo, int sw, int sh)
+                       (ww - dw) / 2, (wh - dh) / 2, (ww - dw) / 2 + dw, (wh - dh) / 2 + dh,
+                       GL_COLOR_BUFFER_BIT, GL_LINEAR);
+     { static HelpPanel hp; help_panel_draw(&hp, ww, wh); }
++    { static NoticePanel np; notice_panel_draw(&np, ww, wh); }   /* Archipelago fork */
+     SDL_GL_SwapWindow(g_window);
+     glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)rfb);
+     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)dfb);
+@@ -2433,6 +2859,7 @@ static int SDLCALL pres_main(void *arg)
+             }
+         }
+         { static HelpPanel hp; help_panel_draw(&hp, ww, wh); }
++    { static NoticePanel np; notice_panel_draw(&np, ww, wh); }   /* Archipelago fork */
+         SDL_GL_SwapWindow(g_window);
+         glFinish();                     /* the swap done: when the display took it */
+         t = mono_now();
+@@ -2601,6 +3028,13 @@ static void sdl_pump(void)
+                 if (k == SDL_SCANCODE_F9)  { sdl_choose_scale(); break; }
+                 if (k == SDL_SCANCODE_F8)  { sdl_choose_aa(); break; }
+                 if (k == SDL_SCANCODE_F6)  { nv_window_request_map(-1); break; }   /* the map selector */
++                if (k == SDL_SCANCODE_F5)  { nv_window_notice("Test notice from the engine (F5)"); break; }   /* Archipelago fork */
++#ifdef _WIN32
++                if (k == SDL_SCANCODE_F4 && !(ev.key.keysym.mod & KMOD_ALT) && rando_tracker_toggle) {   /* Archipelago fork */
++                    rando_tracker_toggle(g_menu_hwnd);
++                    break;
++                }
++#endif
+                 if (k == SDL_SCANCODE_F7)  {   /* the camera -> tracking -> off -> the camera */
+                     int m = nv_window_pref_rstick_camera();
+                     sdl_set_rstick_camera(m == 1 ? 2 : m == 2 ? 0 : 1);
